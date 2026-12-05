@@ -16,6 +16,7 @@ import {
   getReviewCountsByDateRange,
   getRiskWords,
   getStreakData,
+  getVocabularyProgress,
   getWordReviewHistory,
   getWordStats,
   getWordsByStatus,
@@ -283,6 +284,25 @@ router.get('/reviews/counts', (req, res) => {
 
 router.get('/reviews/earliest', (_req, res) => {
   res.json({ date: getEarliestReviewDate() });
+});
+
+const calendarDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+});
+
+const vocabularyProgressQuery = z.object({
+  startDate: calendarDateSchema.optional(),
+  endDate: calendarDateSchema,
+}).refine(({ startDate, endDate }) => !startDate || startDate <= endDate);
+
+router.get('/reviews/vocabulary-progress', (req, res) => {
+  const parsed = vocabularyProgressQuery.safeParse(req.query);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Provide a valid endDate and an optional startDate on or before it' });
+  }
+  const { startDate, endDate } = parsed.data;
+  res.json({ activity: getVocabularyProgress(startDate ?? null, endDate) });
 });
 
 router.get('/grammar/progress', (_req, res) => {

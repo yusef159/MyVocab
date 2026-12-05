@@ -9,8 +9,11 @@ import {
   Cell,
 } from 'recharts';
 import { getRiskWords } from '../db';
+import { useViewportAnimation } from '../hooks/useViewportAnimation';
 import { useVocabStore } from '../stores/vocabStore';
+import AnimatedNumber from './AnimatedNumber';
 import QuickQuizzes from './QuickQuizzes';
+import VocabularyProgress from './VocabularyProgress';
 import WordMastery from './WordMastery';
 
 type ReviewRangeKey =
@@ -33,6 +36,31 @@ const REVIEW_RANGE_OPTIONS: { key: ReviewRangeKey; label: string }[] = [
   { key: 'last2Years', label: 'Last 2 years' },
   { key: 'allTime', label: 'All time' },
 ];
+
+const WORD_STATS = [
+  { key: 'total', label: 'Total Words', border: 'border-gray-700', labelColor: 'text-gray-400', valueColor: 'text-white' },
+  { key: 'known', label: 'Known', border: 'border-emerald-500/30', labelColor: 'text-emerald-400', valueColor: 'text-emerald-400' },
+  { key: 'problem', label: 'Problem', border: 'border-red-500/30', labelColor: 'text-red-400', valueColor: 'text-red-400' },
+  { key: 'new', label: 'New', border: 'border-blue-500/30', labelColor: 'text-blue-400', valueColor: 'text-blue-400' },
+  { key: 'risk', label: 'In Risk', border: 'border-amber-500/30', labelColor: 'text-amber-400', valueColor: 'text-amber-400' },
+] as const;
+
+const PROGRESS_SEGMENTS = [
+  { key: 'known', label: 'Known', color: 'bg-emerald-500' },
+  { key: 'problem', label: 'Problem', color: 'bg-red-500' },
+  { key: 'new', label: 'New', color: 'bg-blue-500' },
+] as const;
+
+function WordStat({ stat, value }: { stat: typeof WORD_STATS[number]; value: number }) {
+  return (
+    <div className={`min-w-0 bg-gray-800 rounded-xl p-4 sm:p-6 border ${stat.border}`}>
+      <p className={`${stat.labelColor} text-xs sm:text-sm uppercase tracking-wide`}>{stat.label}</p>
+      <p className={`text-3xl sm:text-4xl font-bold tabular-nums mt-2 ${stat.valueColor}`}>
+        {value}
+      </p>
+    </div>
+  );
+}
 
 function toDateStr(d: Date): string {
   return d.toISOString().split('T')[0];
@@ -143,6 +171,7 @@ export default function Dashboard() {
 
   const [reviewRange, setReviewRange] = useState<ReviewRangeKey>('lastMonth');
   const [today, setToday] = useState(() => toDateStr(new Date()));
+  const streakAnimation = useViewportAnimation();
 
   const reviewsToday = streak?.reviewsDate === today ? streak.reviewsToday : 0;
   const dailyGoal = Math.max(1, streakDailyGoal || 20);
@@ -200,6 +229,7 @@ export default function Dashboard() {
 
       {/* Compact streak summary with daily review progress */}
       <section
+        ref={streakAnimation.ref}
         aria-label="Learning streak"
         className="rounded-2xl border border-gray-700/80 bg-gray-800/80 p-4 text-white sm:px-5"
       >
@@ -211,11 +241,11 @@ export default function Dashboard() {
               </svg>
             </span>
             <p className="text-base font-semibold tracking-tight sm:text-lg">
-              <span className="tabular-nums">{streak?.currentStreak || 0}</span>-day streak
+              <span className="tabular-nums"><AnimatedNumber value={streak?.currentStreak || 0} ready={streakAnimation.ready} animate={streakAnimation.animate} /></span>-day streak
             </p>
           </div>
           <p className="shrink-0 text-xs text-gray-400 sm:text-sm">
-            Best: <span className="font-medium tabular-nums text-gray-300">{streak?.longestStreak || 0}</span> days
+            Best: <span className="font-medium tabular-nums text-gray-300"><AnimatedNumber value={streak?.longestStreak || 0} ready={streakAnimation.ready} animate={streakAnimation.animate} /></span> days
           </p>
         </div>
 
@@ -223,7 +253,7 @@ export default function Dashboard() {
           <div aria-live="polite" className="min-w-0">
             {dailyProgress >= 1 ? (
               <p className="flex items-center gap-1.5 text-orange-400">
-                <span className="rounded-full motion-safe:animate-[streakGoalPulse_1s_ease-out]">
+                <span className={`rounded-full ${streakAnimation.ready && streakAnimation.animate ? 'motion-safe:animate-[streakGoalPulse_1s_ease-out]' : ''}`}>
                   <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                     <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
                   </svg>
@@ -236,7 +266,7 @@ export default function Dashboard() {
           </div>
           <p className="shrink-0 tabular-nums text-gray-400">
             <span className={dailyProgress >= 1 ? 'text-orange-400' : 'text-sky-400'}>
-              {Math.min(reviewsToday, dailyGoal)}
+              <AnimatedNumber value={Math.min(reviewsToday, dailyGoal)} ready={streakAnimation.ready} animate={streakAnimation.animate} />
             </span>
             <span className="mx-0.5 text-gray-500">/</span>{dailyGoal}
           </p>
@@ -251,41 +281,17 @@ export default function Dashboard() {
           className="mt-2.5 h-1 overflow-hidden rounded-full bg-gray-700/70"
         >
           <div
-            className={`h-full rounded-full transition-[width,background-color] duration-500 ease-out motion-reduce:transition-none ${
+            className={`h-full rounded-full ${streakAnimation.animate ? 'transition-[width,background-color] duration-500 ease-out motion-reduce:transition-none' : ''} ${
               dailyProgress >= 1 ? 'bg-orange-400' : 'bg-sky-400'
             }`}
-            style={{ width: `${dailyProgressPercent}%` }}
+            style={{ width: `${streakAnimation.ready ? dailyProgressPercent : 0}%` }}
           />
         </div>
       </section>
 
       {/* Stats Grid */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
-        <div className="min-w-0 bg-gray-800 rounded-xl p-4 sm:p-6 border border-gray-700">
-          <p className="text-gray-400 text-xs sm:text-sm uppercase tracking-wide">Total Words</p>
-          <p className="text-3xl sm:text-4xl font-bold tabular-nums text-white mt-2">{stats.total}</p>
-        </div>
-
-        <div className="min-w-0 bg-gray-800 rounded-xl p-4 sm:p-6 border border-emerald-500/30">
-          <p className="text-emerald-400 text-xs sm:text-sm uppercase tracking-wide">Known</p>
-          <p className="text-3xl sm:text-4xl font-bold tabular-nums text-emerald-400 mt-2">{stats.known}</p>
-        </div>
-
-        <div className="min-w-0 bg-gray-800 rounded-xl p-4 sm:p-6 border border-red-500/30">
-          <p className="text-red-400 text-xs sm:text-sm uppercase tracking-wide">Problem</p>
-          <p className="text-3xl sm:text-4xl font-bold tabular-nums text-red-400 mt-2">{stats.problem}</p>
-        </div>
-
-        <div className="min-w-0 bg-gray-800 rounded-xl p-4 sm:p-6 border border-blue-500/30">
-          <p className="text-blue-400 text-xs sm:text-sm uppercase tracking-wide">New</p>
-          <p className="text-3xl sm:text-4xl font-bold tabular-nums text-blue-400 mt-2">{stats.new}</p>
-        </div>
-
-        <div className="min-w-0 bg-gray-800 rounded-xl p-4 sm:p-6 border border-amber-500/30">
-          <p className="text-amber-400 text-xs sm:text-sm uppercase tracking-wide">In Risk</p>
-          <p className="text-3xl sm:text-4xl font-bold tabular-nums text-amber-400 mt-2">{riskCount}</p>
-        </div>
-
+        {WORD_STATS.map(stat => <WordStat key={stat.key} stat={stat} value={stat.key === 'risk' ? riskCount : stats[stat.key]} />)}
       </div>
 
       {/* Progress Bar */}
@@ -293,32 +299,17 @@ export default function Dashboard() {
         <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
           <h3 className="text-lg font-semibold text-white mb-4">Learning Progress</h3>
           <div className="h-4 bg-gray-700 rounded-full overflow-hidden flex">
-            <div
-              className="bg-emerald-500 h-full transition-all duration-500"
-              style={{ width: `${(stats.known / stats.total) * 100}%` }}
-            />
-            <div
-              className="bg-red-500 h-full transition-all duration-500"
-              style={{ width: `${(stats.problem / stats.total) * 100}%` }}
-            />
-            <div
-              className="bg-blue-500 h-full transition-all duration-500"
-              style={{ width: `${(stats.new / stats.total) * 100}%` }}
-            />
+            {PROGRESS_SEGMENTS.map(({ key, color }) => (
+              <div key={key} className={`${color} h-full`} style={{ width: `${(stats[key] / stats.total) * 100}%` }} />
+            ))}
           </div>
           <div className="flex flex-col sm:flex-row sm:justify-between gap-2 mt-2 text-sm text-gray-400">
-            <span className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-emerald-500"></span>
-              Known ({Math.round((stats.known / stats.total) * 100)}%)
-            </span>
-            <span className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-red-500"></span>
-              Problem ({Math.round((stats.problem / stats.total) * 100)}%)
-            </span>
-            <span className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-blue-500"></span>
-              New ({Math.round((stats.new / stats.total) * 100)}%)
-            </span>
+            {PROGRESS_SEGMENTS.map(({ key, label, color }) => (
+              <span key={key} className="flex items-center gap-2">
+                <span className={`w-3 h-3 rounded-full ${color}`} />
+                <span>{label} ({Math.round((stats[key] / stats.total) * 100)}%)</span>
+              </span>
+            ))}
           </div>
         </div>
       )}
@@ -336,7 +327,7 @@ export default function Dashboard() {
       {/* Review activity graph */}
       <WordMastery words={words} />
 
-      <div className="bg-gray-800 rounded-xl p-4 sm:p-6 border border-gray-700 transition-opacity duration-300">
+      <div className="bg-gray-800 rounded-xl p-4 sm:p-6 border border-gray-700">
         <h3 className="text-lg font-semibold text-white mb-4">Words reviewed</h3>
         <div
           role="group"
@@ -349,7 +340,7 @@ export default function Dashboard() {
               type="button"
               aria-pressed={reviewRange === key}
               onClick={() => setReviewRange(key)}
-              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium ${
                 reviewRange === key
                   ? 'bg-emerald-600 text-white'
                   : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
@@ -388,13 +379,12 @@ export default function Dashboard() {
                   allowDecimals={false}
                   width={28}
                 />
-                <Tooltip content={<CustomTooltip />} />
+                <Tooltip content={<CustomTooltip />} isAnimationActive={false} />
                 <Bar
                   dataKey="count"
                   fill="#10b981"
                   radius={[4, 4, 0, 0]}
-                  isAnimationActive
-                  animationDuration={450}
+                  isAnimationActive={false}
                 >
                   {reviewCounts.map((_, index) => (
                     <Cell key={index} fill="#10b981" />
@@ -405,6 +395,8 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      <VocabularyProgress today={today} />
     </div>
   );
 }

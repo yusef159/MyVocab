@@ -1287,6 +1287,37 @@ export function getEarliestReviewDate(): string | null {
   return row?.date ?? null;
 }
 
+export function getVocabularyProgress(startDate: string | null, endDate: string): Array<{
+  date: string;
+  added: number;
+  reviewed: number;
+}> {
+  return db.prepare(`
+    WITH cohort AS (
+      SELECT id, created_at, date(created_at) AS added_on
+      FROM words
+      WHERE date(created_at) BETWEEN COALESCE(@startDate, '0000-01-01') AND @endDate
+    ),
+    first_reviews AS (
+      SELECT MIN(date(events.created_at)) AS reviewed_on
+      FROM cohort
+      JOIN word_review_events AS events ON events.word_id = cohort.id
+      WHERE julianday(events.created_at) >= julianday(cohort.created_at)
+        AND date(events.created_at) <= @endDate
+      GROUP BY cohort.id
+    ),
+    activity AS (
+      SELECT added_on AS date, COUNT(*) AS added, 0 AS reviewed FROM cohort GROUP BY added_on
+      UNION ALL
+      SELECT reviewed_on, 0, COUNT(*) FROM first_reviews GROUP BY reviewed_on
+    )
+    SELECT date, SUM(added) AS added, SUM(reviewed) AS reviewed
+    FROM activity
+    GROUP BY date
+    ORDER BY date
+  `).all({ startDate, endDate }) as Array<{ date: string; added: number; reviewed: number }>;
+}
+
 export function getAllGrammarProgress(): GrammarProgress[] {
   const rows = db.prepare('SELECT * FROM grammar_progress ORDER BY level_id ASC, skill_id ASC').all() as Record<
     string,

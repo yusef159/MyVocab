@@ -39,12 +39,14 @@ export default function QuickQuizzes() {
           <div key={card.filter} className={`flex min-w-0 flex-col rounded-xl border p-3 sm:p-5 ${card.style}`}>
             <div className="mb-3 flex flex-col items-start gap-1 sm:mb-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
               <h4 className="text-sm font-semibold text-white sm:text-lg">{card.title}</h4>
-              <span className={`text-xs sm:text-sm ${card.accent}`}>{card.filter === 'risk' && loading ? 'Loading…' : `${card.words.length} words`}</span>
+              <span className={`text-xs sm:text-sm tabular-nums ${card.accent}`}>
+                {card.filter === 'risk' && loading ? 'Loading…' : `${card.words.length} words`}
+              </span>
             </div>
             {card.filter === 'risk' && error && <p role="alert" className="text-red-300 text-sm mb-3">Could not load words. Refresh to retry.</p>}
             <button type="button" disabled={card.disabled} onClick={() => navigate('/flashcards', {
               state: { quickQuiz: { wordIds: card.words.map(word => word.id), filterType: card.filter } },
-            })} className={`mt-auto min-h-11 w-full rounded-lg px-2 py-2 text-sm font-semibold transition-colors sm:px-4 sm:py-2.5 sm:text-base disabled:opacity-40 disabled:cursor-not-allowed ${card.button}`}>Start quiz <span aria-hidden="true">→</span></button>
+            })} className={`mt-auto min-h-11 w-full rounded-lg px-2 py-2 text-sm font-semibold sm:px-4 sm:py-2.5 sm:text-base disabled:opacity-40 disabled:cursor-not-allowed ${card.button}`}>Start quiz <span aria-hidden="true">→</span></button>
           </div>
         ))}
       </div>

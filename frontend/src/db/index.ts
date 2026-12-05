@@ -179,6 +179,24 @@ export async function getEarliestReviewDate(): Promise<string | null> {
   return res.data.date;
 }
 
+export interface VocabularyActivityDay {
+  date: string;
+  added: number;
+  reviewed: number;
+}
+
+export async function getVocabularyProgress(
+  startDate: string | undefined,
+  endDate: string,
+  signal: AbortSignal
+): Promise<VocabularyActivityDay[]> {
+  const res = await axios.get<{ activity: VocabularyActivityDay[] }>(`${API_URL}/api/data/reviews/vocabulary-progress`, {
+    params: { startDate, endDate },
+    signal,
+  });
+  return res.data.activity;
+}
+
 export async function getFlashcardsLastCompletedSession(): Promise<FlashcardSessionSnapshot | null> {
   const res = await axios.get<{ session: FlashcardSessionSnapshot | null }>(
     `${API_URL}/api/data/flashcards/last-completed-session`

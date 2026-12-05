@@ -1,5 +1,5 @@
 import { Routes, Route, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import Dashboard from './components/Dashboard';
 import WordGenerator from './components/WordGenerator';
 import ManualInput from './components/ManualInput';
@@ -9,12 +9,21 @@ import TestTab from './components/TestTab';
 import GrammarTab from './components/GrammarTab';
 import ReadingFluencyTab from './components/ReadingFluencyTab';
 import Settings from './components/Settings';
+import { ViewportAnimationContext } from './hooks/useViewportAnimation';
 import { useVocabStore } from './stores/vocabStore';
 
 function App() {
   const { loadStats, loadStreak } = useVocabStore();
   const location = useLocation();
   const navigate = useNavigate();
+  const [animateHome, setAnimateHome] = useState(() => {
+    const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+    return location.pathname === '/' && navigation?.type === 'reload';
+  });
+
+  useEffect(() => {
+    if (location.pathname !== '/') setAnimateHome(false);
+  }, [location.pathname]);
 
   useEffect(() => {
     loadStats();
@@ -171,7 +180,11 @@ function App() {
 
       <main className="max-w-6xl mx-auto px-3 sm:px-4 py-5 sm:py-8">
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={
+            <ViewportAnimationContext.Provider value={animateHome}>
+              <Dashboard />
+            </ViewportAnimationContext.Provider>
+          } />
           <Route path="/generate" element={<WordGenerator />} />
           <Route path="/manual" element={<ManualInput />} />
           <Route path="/words" element={<WordList />} />

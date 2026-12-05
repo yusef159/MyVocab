@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { getAppStateJson, saveAppStateJson, getReviewCountsByDateRange, getStreakDailyGoal, getStreakData } from '../db/index.js';
+import { getAppStateJson, saveAppStateJson, getReviewCountsByDateRange, getRiskWords, getStreakDailyGoal, getStreakData } from '../db/index.js';
 
 export const telegramReminderSchema = z.object({
   enabled: z.boolean(),
@@ -99,9 +99,8 @@ export async function runTelegramReminderTick(now = new Date(), send = sendTeleg
     saveAppStateJson(STATE_KEY, attempted);
     try {
       await send([
-        '🔥 Keep your MyVocab streak going!',
-        '',
         `🎯 Today's progress: ${count}/${goal} reviews (${goal - count} remaining)`,
+        `⚠️ Risk words: ${getRiskWords().length}`,
         '⏰ Your streak day resets at 00:00 UTC.',
         '',
         '💪 A little practice today goes a long way. You’ve got this!',
