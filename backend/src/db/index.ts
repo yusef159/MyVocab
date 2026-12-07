@@ -1318,6 +1318,22 @@ export function getVocabularyProgress(startDate: string | null, endDate: string)
   `).all({ startDate, endDate }) as Array<{ date: string; added: number; reviewed: number }>;
 }
 
+export function getNewWordsLearned(startDate: string, endDate: string): Array<{ date: string; count: number }> {
+  // Find each word's first review before filtering so later reviews cannot count in a new period.
+  return db.prepare(`
+    WITH first_reviews AS (
+      SELECT MIN(date(created_at)) AS date
+      FROM word_review_events
+      GROUP BY word_id
+    )
+    SELECT date, COUNT(*) AS count
+    FROM first_reviews
+    WHERE date BETWEEN @startDate AND @endDate
+    GROUP BY date
+    ORDER BY date
+  `).all({ startDate, endDate }) as Array<{ date: string; count: number }>;
+}
+
 export function getAllGrammarProgress(): GrammarProgress[] {
   const rows = db.prepare('SELECT * FROM grammar_progress ORDER BY level_id ASC, skill_id ASC').all() as Record<
     string,

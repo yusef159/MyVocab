@@ -1,226 +1,218 @@
 import { useEffect, useState } from 'react';
 import {
+  Bar,
+  BarChart,
   CartesianGrid,
-  Line,
-  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { getVocabularyProgress, type VocabularyActivityDay } from '../db';
+import { getNewWordsLearned, type DailyReviewCount } from '../db';
 
-const RANGES = [
-  { label: '1 week', days: 7 },
-  { label: '2 weeks', days: 14 },
-  { label: '1 month', months: 1 },
-  { label: '3 months', months: 3 },
-  { label: '6 months', months: 6 },
-  { label: '1 year', months: 12 },
-  { label: 'All time' },
-] as const;
+const PERIODS = ['Week', 'Month', 'Year'] as const;
+type Period = typeof PERIODS[number];
 
-const SERIES = [
-  { key: 'reviewed', label: 'New words reviewed', color: '#34d399', dash: undefined },
-  { key: 'added', label: 'Words added', color: '#fbbf24', dash: '6 4' },
-] as const;
-
-type Range = typeof RANGES[number];
-type LineSelection = 'both' | typeof SERIES[number]['key'];
-
-const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
-const monthDate = new Intl.DateTimeFormat(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' });
-const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+const DAY_MS = 86_400_000;
 const countFormat = new Intl.NumberFormat();
-const dayMs = 86_400_000;
+const averageFormat = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+const percentFormat = new Intl.NumberFormat(undefined, { style: 'percent' });
+const weekdayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
+const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' });
+const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const monthYearFormat = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-function toDateKey(date: Date): string {
-  return date.toISOString().slice(0, 10);
+function dateKey(timestamp: number): string {
+  return new Date(timestamp).toISOString().slice(0, 10);
 }
 
-function getStartDate(range: Range, today: string): string | undefined {
-  const date = new Date(today);
-  if ('days' in range) {
-    date.setUTCDate(date.getUTCDate() - range.days + 1);
-  } else if ('months' in range) {
-    const day = date.getUTCDate();
-    date.setUTCMonth(date.getUTCMonth() - range.months + 1, 0);
-    date.setUTCDate(Math.min(day, date.getUTCDate()));
-  } else {
-    return undefined;
-  }
-  return toDateKey(date);
-}
+function getLearningSummary(activity: DailyReviewCount[], period: Period, today: string) {
+  const current = new Date(today);
+  const year = current.getUTCFullYear();
+  const month = current.getUTCMonth();
+  const todayTime = current.getTime();
 
-function buildProgressPoints(activity: VocabularyActivityDay[], startDate: string | undefined, endDate: string) {
-  if (activity.length === 0) return { points: [], monthly: false };
-  const start = new Date(startDate ?? activity[0].date);
-  const end = new Date(endDate);
-  const span = (end.getTime() - start.getTime()) / dayMs;
-  const monthly = span > 183;
-  const step = span > 31 ? 7 : 1;
-  const points: VocabularyActivityDay[] = [];
-  let added = 0;
-  let reviewed = 0;
-  let activityIndex = 0;
-  let bucketStart = start;
+  const monday = todayTime - ((current.getUTCDay() + 6) % 7) * DAY_MS;
+  const windows = {
+    Week: { start: monday, end: monday + 7 * DAY_MS, previous: monday - 7 * DAY_MS },
+    Month: {
+      start: Date.UTC(year, month, 1),
+      end: Date.UTC(year, month + 1, 1),
+      previous: Date.UTC(year, month - 1, 1),
+    },
+    Year: {
+      start: Date.UTC(year, 0, 1),
+      end: Date.UTC(year + 1, 0, 1),
+      previous: Date.UTC(year - 1, 0, 1),
+    },
+  };
+  const { start, end, previous } = windows[period];
+  const elapsedDays = (todayTime - start) / DAY_MS + 1;
+  const previousEnd = dateKey(Math.min(start, previous + elapsedDays * DAY_MS));
+  const previousStart = dateKey(previous);
+  const previousTotal = activity.reduce((sum, { date, count }) => (
+    date >= previousStart && date < previousEnd ? sum + count : sum
+  ), 0);
+  const counts = new Map(activity.map(({ date, count }) => [date, count]));
 
-  while (bucketStart <= end) {
-    const bucketEnd = new Date(bucketStart);
-    if (monthly) {
-      bucketEnd.setUTCMonth(bucketEnd.getUTCMonth() + 1, 0);
-    } else {
-      bucketEnd.setUTCDate(bucketEnd.getUTCDate() + step - 1);
+  const bucketDays = period === 'Week' ? 1 : 7;
+  const points = [];
+  for (let index = 0, bucketStart = start; bucketStart < end; index += 1) {
+    const nextStart = period === 'Year'
+      ? Date.UTC(year, index + 1, 1)
+      : Math.min(end, bucketStart + bucketDays * DAY_MS);
+    let count = 0;
+    for (let day = bucketStart; day < nextStart && day <= todayTime; day += DAY_MS) {
+      count += counts.get(dateKey(day)) ?? 0;
     }
-    const date = toDateKey(bucketEnd > end ? end : bucketEnd);
-    while (activityIndex < activity.length && activity[activityIndex].date <= date) {
-      added += activity[activityIndex].added;
-      reviewed += activity[activityIndex].reviewed;
-      activityIndex += 1;
-    }
-    points.push({ date, added, reviewed });
-    bucketEnd.setUTCDate(bucketEnd.getUTCDate() + 1);
-    bucketStart = bucketEnd;
+
+    const label = period === 'Year'
+      ? monthFormat.format(bucketStart)
+      : period === 'Month' ? `Week ${index + 1}` : weekdayFormat.format(bucketStart);
+    points.push({ label, count });
+    bucketStart = nextStart;
   }
 
-  return { points, monthly };
+  const total = points.reduce((sum, point) => sum + point.count, 0);
+  const mostProductive = points.reduce((best, point) => point.count > best.count ? point : best);
+  const periodLabel = period === 'Year'
+    ? String(year)
+    : period === 'Month' ? monthYearFormat.format(start) : `${dateFormat.format(start)} – ${dateFormat.format(end - DAY_MS)}`;
+
+  return {
+    points,
+    total,
+    average: total / elapsedDays,
+    percentChange: previousTotal > 0 ? (total - previousTotal) / previousTotal : null,
+    bestLabel: mostProductive.count > 0 ? mostProductive.label : '—',
+    bucketName: { Week: 'day', Month: 'week', Year: 'month' }[period],
+    periodLabel,
+  };
 }
 
 export default function VocabularyProgress({ today }: { today: string }) {
-  const [range, setRange] = useState<Range>(RANGES[2]);
-  const [selection, setSelection] = useState<LineSelection>('both');
-  const [result, setResult] = useState<{
-    startDate: string | undefined;
-    endDate: string;
-    activity: VocabularyActivityDay[] | 'error';
-  }>();
-  const startDate = getStartDate(range, today);
+  const [period, setPeriod] = useState<Period>('Week');
+  const [result, setResult] = useState<{ date: string; counts: DailyReviewCount[] | 'error' }>();
 
   useEffect(() => {
     const controller = new AbortController();
-    getVocabularyProgress(startDate, today, controller.signal)
-      .then((activity) => {
-        if (!controller.signal.aborted) setResult({ startDate, endDate: today, activity });
+    // Fetch enough history to compare every period without refetching when switching views.
+    const previousYear = new Date(today).getUTCFullYear() - 1;
+    getNewWordsLearned(`${previousYear}-01-01`, today, controller.signal)
+      .then((counts) => {
+        if (!controller.signal.aborted) setResult({ date: today, counts });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setResult({ startDate, endDate: today, activity: 'error' });
+        if (!controller.signal.aborted) setResult({ date: today, counts: 'error' });
       });
     return () => controller.abort();
-  }, [startDate, today]);
+  }, [today]);
 
-  const activity = result?.endDate === today && result.startDate === startDate ? result.activity : undefined;
-  const { points, monthly } = buildProgressPoints(Array.isArray(activity) ? activity : [], startDate, today);
-  const totals = points[points.length - 1];
-  const summary = [
-    { label: 'Added', value: totals?.added ?? 0, color: 'text-amber-300' },
-    { label: 'Reviewed', value: totals?.reviewed ?? 0, color: 'text-emerald-300' },
-    { label: 'Awaiting first review', value: totals ? totals.added - totals.reviewed : 0, color: 'text-gray-200' },
-  ];
+  const counts = result?.date === today ? result.counts : undefined;
+  const summary = getLearningSummary(Array.isArray(counts) ? counts : [], period, today);
+  const { percentChange } = summary;
+  const trendColor = percentChange === null || percentChange === 0
+    ? 'text-gray-100'
+    : percentChange > 0 ? 'text-emerald-400' : 'text-red-400';
 
   return (
-    <section aria-labelledby="vocabulary-progress-title" className="rounded-xl border border-gray-700 bg-gray-800 p-4 sm:p-6">
-      <h3 id="vocabulary-progress-title" className="text-lg font-semibold text-white">Vocabulary Progress</h3>
-      <div role="group" aria-label="Vocabulary progress date range" className="mt-4 flex flex-wrap gap-2">
-        {RANGES.map((option) => (
+    <section aria-labelledby="new-words-learned-title" className="min-w-0 rounded-xl border border-gray-700 bg-gray-800 p-4 sm:p-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 id="new-words-learned-title" className="text-lg font-semibold text-white">New words learned</h3>
+        <p className="text-sm text-gray-400">{summary.periodLabel}</p>
+      </div>
+      <div role="group" aria-label="New words learned period" className="mt-4 flex gap-2">
+        {PERIODS.map((option) => (
           <button
-            key={option.label}
+            key={option}
             type="button"
-            aria-pressed={range === option}
-            onClick={() => setRange(option)}
-            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
-              range === option ? 'bg-emerald-700 text-white' : 'bg-gray-700 text-gray-200 hover:bg-gray-600'
+            aria-pressed={period === option}
+            onClick={() => setPeriod(option)}
+            className={`rounded-full px-3 py-1.5 text-sm font-semibold sm:px-4 ${
+              period === option ? 'bg-gray-900 text-white' : 'text-gray-400 hover:bg-gray-700 hover:text-gray-100'
             }`}
           >
-            {option.label}
+            {option}
           </button>
         ))}
       </div>
 
-      {totals ? (
+      {Array.isArray(counts) ? (
         <>
-          <p aria-live="polite" className="mb-3 mt-5 text-sm text-gray-300">
-            <span className="block text-3xl font-bold tabular-nums text-emerald-300 sm:text-4xl">
-              {countFormat.format(totals.reviewed)} of {countFormat.format(totals.added)}
-            </span>
-            new words reviewed
-          </p>
-          <div className="h-56 min-w-0 sm:h-72">
+          <dl className="mt-5 flex justify-between gap-4" aria-live="polite">
+            <div className="flex flex-col-reverse">
+              <dt className="mt-1 text-sm text-gray-400">New words learned</dt>
+              <dd className="text-3xl font-semibold tabular-nums text-gray-100">{countFormat.format(summary.total)}</dd>
+            </div>
+            <div className="flex flex-col-reverse text-right">
+              <dt className="mt-1 text-sm text-gray-400">
+                {percentChange === null ? 'No activity in previous period' : 'vs. previous period'}
+              </dt>
+              <dd className={`text-2xl font-semibold tabular-nums ${trendColor}`}>
+                {percentChange === null
+                  ? '—'
+                  : `${percentChange > 0 ? '↑ ' : percentChange < 0 ? '↓ ' : ''}${percentFormat.format(Math.abs(percentChange))}`}
+              </dd>
+            </div>
+          </dl>
+
+          <div className="mt-6 h-52 min-w-0 sm:h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={points} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-                <CartesianGrid stroke="#374151" strokeDasharray="4 4" vertical={false} />
+              <BarChart data={summary.points} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
+                <CartesianGrid stroke="#4b5563" vertical={false} />
                 <XAxis
-                  dataKey="date"
-                  tickFormatter={(date: string) => (monthly ? monthDate : shortDate).format(new Date(date))}
-                  tick={{ fill: '#9ca3af', fontSize: 12 }}
+                  dataKey="label"
+                  tick={{ fill: '#9ca3af', fontSize: 11 }}
                   tickLine={false}
                   axisLine={false}
-                  minTickGap={24}
+                  tickMargin={8}
+                  interval={0}
                 />
                 <YAxis
                   allowDecimals={false}
-                  domain={[0, totals.added]}
-                  tick={{ fill: '#9ca3af', fontSize: 12 }}
+                  domain={[0, (max: number) => Math.max(max, 4)]}
+                  tick={{ fill: '#9ca3af', fontSize: 11 }}
+                  tickFormatter={(value: number) => countFormat.format(value)}
                   tickLine={false}
                   axisLine={false}
                   width="auto"
                 />
                 <Tooltip
                   isAnimationActive={false}
-                  labelFormatter={(date) => `Through ${fullDate.format(new Date(String(date)))}`}
                   contentStyle={{ backgroundColor: '#111827', border: '1px solid #4b5563', borderRadius: 8 }}
                   labelStyle={{ color: '#e5e7eb' }}
-                  cursor={{ stroke: '#6b7280', strokeDasharray: '4 4' }}
+                  itemStyle={{ color: '#e5e7eb' }}
+                  cursor={{ fill: 'rgba(156, 163, 175, 0.12)' }}
                 />
-                {SERIES.map(({ key, label, color, dash }) => (
-                  <Line
-                    key={key}
-                    dataKey={key}
-                    name={label}
-                    stroke={color}
-                    strokeDasharray={dash}
-                    strokeWidth={2.5}
-                    hide={selection !== 'both' && selection !== key}
-                    dot={points.length <= 14 ? { r: 3, fill: '#1f2937' } : false}
-                    isAnimationActive={false}
-                  />
-                ))}
-              </LineChart>
+                <Bar
+                  dataKey="count"
+                  name="New words learned"
+                  fill="#6863f2"
+                  radius={5}
+                  maxBarSize={112}
+                  isAnimationActive={false}
+                />
+              </BarChart>
             </ResponsiveContainer>
           </div>
-          <div role="group" aria-label="Visible vocabulary progress lines" className="mt-2 flex flex-wrap justify-center gap-2">
-            <button
-              type="button"
-              aria-pressed={selection === 'both'}
-              onClick={() => setSelection('both')}
-              className={`rounded-lg border px-3 py-1.5 text-sm ${selection === 'both' ? 'border-gray-500 bg-gray-700 text-white' : 'border-transparent text-gray-300 hover:bg-gray-700'}`}
-            >
-              Both lines
-            </button>
-            {[...SERIES].reverse().map(({ key, label, color, dash }) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={selection === key}
-                onClick={() => setSelection(key)}
-                className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm ${selection === key ? 'border-gray-500 bg-gray-700 text-white' : 'border-transparent text-gray-300 hover:bg-gray-700'}`}
-              >
-                <span aria-hidden="true" className={`w-4 border-t-2 ${dash ? 'border-dashed' : ''}`} style={{ borderColor: color }} />
-                {label}
-              </button>
-            ))}
-          </div>
-          <dl className="mt-5 grid grid-cols-3 gap-2 sm:gap-3">
-            {summary.map(({ label, value, color }) => (
-              <div key={label} className="rounded-lg bg-gray-900/60 p-2.5 sm:p-4">
-                <dt className="text-xs text-gray-300 sm:text-sm">{label}</dt>
-                <dd className={`mt-1 text-xl font-semibold tabular-nums sm:text-2xl ${color}`}>{countFormat.format(value)}</dd>
-              </div>
-            ))}
+
+          <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-gray-700 pt-4">
+            <div>
+              <dt className="text-sm text-gray-400">Average per day</dt>
+              <dd className="mt-1 text-lg font-semibold text-gray-100">{averageFormat.format(summary.average)} words</dd>
+            </div>
+            <div>
+              <dt className="text-sm text-gray-400">Most productive {summary.bucketName}</dt>
+              <dd className="mt-1 text-lg font-semibold text-gray-100">{summary.bestLabel}</dd>
+            </div>
           </dl>
         </>
       ) : (
         <p role="status" className="py-10 text-center text-sm text-gray-300">
-          {activity === 'error' ? 'Could not load vocabulary progress.' : activity ? 'No new words were added in this period.' : 'Loading vocabulary progress…'}
+          {counts === 'error' ? 'Could not load new words learned.' : 'Loading new words learned…'}
         </p>
       )}
     </section>

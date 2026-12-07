@@ -1,0 +1,17 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'com.myvocab.s65probe'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.myvocab.s65probe'
+        minSdk 23
+        // This probe checks shared storage on the reported Marshmallow firmware.
+        targetSdk 28
+        versionCode 1
+        versionName '0.1'
+    }
+}

@@ -13,6 +13,7 @@ import {
   getAppStateJson,
   getEarliestReviewDate,
   getFlashcardLastCompletedSession,
+  getNewWordsLearned,
   getReviewCountsByDateRange,
   getRiskWords,
   getStreakData,
@@ -303,6 +304,20 @@ router.get('/reviews/vocabulary-progress', (req, res) => {
   }
   const { startDate, endDate } = parsed.data;
   res.json({ activity: getVocabularyProgress(startDate ?? null, endDate) });
+});
+
+const newWordsLearnedQuery = z.object({
+  startDate: calendarDateSchema,
+  endDate: calendarDateSchema,
+}).refine(({ startDate, endDate }) => startDate <= endDate);
+
+router.get('/reviews/new-words-learned', (req, res) => {
+  const parsed = newWordsLearnedQuery.safeParse(req.query);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Provide valid startDate and endDate with startDate on or before endDate' });
+  }
+  const { startDate, endDate } = parsed.data;
+  res.json({ counts: getNewWordsLearned(startDate, endDate) });
 });
 
 router.get('/grammar/progress', (_req, res) => {

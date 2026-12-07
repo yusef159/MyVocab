@@ -18,6 +18,12 @@ export function normalizeWordSort(value: unknown): WordSort {
   return WORD_SORT_OPTIONS.find(option => option.value === value)?.value ?? 'newest';
 }
 
+export function calculateLearningPercentage(correctCount: number, wrongCount: number): number {
+  const total = correctCount + wrongCount;
+  if (total === 0) return 0;
+  return Math.round((correctCount / total) * 100);
+}
+
 export function matchesWordTags(word: Pick<Word, 'tags'>, selected: string[], includeUntagged: boolean): boolean {
   if (!selected.length && !includeUntagged) return true;
   const tags = word.tags ?? [];

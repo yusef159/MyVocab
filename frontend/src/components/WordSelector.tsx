@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { MAX_EXAMPLE_SENTENCES, type WordSuggestion } from '../types';
 import { useVocabStore } from '../stores/vocabStore';
+import PronunciationButton from './PronunciationButton';
 
 // Highlight the target word in a sentence
 function highlightWord(sentence: string, word: string): React.ReactNode {
@@ -114,7 +115,10 @@ export default function WordSelector({
 
   return (
     <div className="bg-gray-800 rounded-xl p-4 sm:p-6 border border-gray-700">
-      <h3 className="text-xl sm:text-2xl font-bold text-white mb-6 break-words">{suggestion.english}</h3>
+      <div className="mb-6 flex items-center gap-3">
+        <h3 className="min-w-0 break-words text-xl font-bold text-white sm:text-2xl">{suggestion.english}</h3>
+        <PronunciationButton word={suggestion.english} />
+      </div>
 
       {/* Arabic Meanings */}
       <div className="mb-6">
