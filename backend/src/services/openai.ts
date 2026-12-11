@@ -157,3 +157,20 @@ export async function suggestEnglishExplanation(word: string): Promise<EnglishEx
     throw new Error('Failed to parse AI response');
   }
 }
+
+export async function analyzeSubtitleVocabulary(instructions: string, input: unknown): Promise<unknown> {
+  const completion = await getOpenAIClient().chat.completions.create({
+    model: 'gpt-6-luna',
+    messages: [
+      { role: 'system', content: instructions },
+      { role: 'user', content: JSON.stringify(input) },
+    ],
+    response_format: { type: 'json_object' },
+    max_completion_tokens: 6000,
+  }, { timeout: 90_000, maxRetries: 1 });
+  const choice = completion.choices[0];
+  if (!choice?.message.content || choice.finish_reason !== 'stop') {
+    throw new Error('Incomplete subtitle analysis');
+  }
+  return JSON.parse(choice.message.content);
+}

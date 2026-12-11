@@ -20,7 +20,21 @@ function highlightWord(sentence: string, word: string): React.ReactNode {
   });
 }
 
+export interface WordSelectorDraft {
+  meanings: number[];
+  sentences: number[];
+  explanations: number[];
+  english: string;
+  arabicEdit?: string;
+  sentenceEdit?: string;
+}
+
 interface WordSelectorProps {
+  initialDraft?: WordSelectorDraft;
+  onDraftChange?: (draft: WordSelectorDraft) => void;
+  busy?: boolean;
+  skipLabel?: string;
+  hideSkip?: boolean;
   suggestion: WordSuggestion;
   topic?: string;
   onSave: (
@@ -38,79 +52,59 @@ export default function WordSelector({
   topic,
   onSave,
   onSkip,
+  initialDraft,
+  onDraftChange,
+  busy,
+  skipLabel = 'Skip',
+  hideSkip,
 }: WordSelectorProps) {
   const explainWord = useVocabStore((s) => s.explainWord);
   const clearEnglishExplanation = useVocabStore((s) => s.clearEnglishExplanation);
   const englishExplanationOptions = useVocabStore((s) => s.englishExplanationOptions);
   const isExplainingLoading = useVocabStore((s) => s.isExplainingLoading);
 
-  const [selectedMeanings, setSelectedMeanings] = useState<Set<number>>(new Set());
-  const [selectedSentenceIndices, setSelectedSentenceIndices] = useState<Set<number>>(new Set());
-  const [englishMeaning, setEnglishMeaning] = useState('');
-  const [selectedEnglishMeanings, setSelectedEnglishMeanings] = useState<Set<number>>(new Set());
+  const [draft, setDraft] = useState<WordSelectorDraft>(initialDraft ?? {
+    meanings: [], sentences: [], explanations: [], english: '',
+  });
+  const selectedMeanings = new Set(draft.meanings);
+  const selectedSentenceIndices = new Set(draft.sentences);
+  const selectedEnglishMeanings = new Set(draft.explanations);
   const explanationOptions = suggestion.englishMeaningOptions?.length
     ? suggestion.englishMeaningOptions
     : englishExplanationOptions;
 
   useEffect(() => {
-    return () => {
-      clearEnglishExplanation();
-    };
+    return () => clearEnglishExplanation();
   }, [clearEnglishExplanation]);
 
-  const handleExplainWithAi = async () => {
-    setSelectedEnglishMeanings(new Set());
-    await explainWord(suggestion.english);
+  const updateDraft = (patch: Partial<WordSelectorDraft>) => {
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    onDraftChange?.(next);
   };
 
-  const toggleEnglishMeaning = (index: number) => {
-    setSelectedEnglishMeanings(previous => {
-      const next = new Set(previous);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  };
-
-  const toggleSentence = (index: number) => {
-    setSelectedSentenceIndices(prev => {
-      const next = new Set(prev);
-      if (next.has(index)) next.delete(index);
-      else if (next.size < MAX_EXAMPLE_SENTENCES) next.add(index);
-      return next;
-    });
-  };
-
-  const canSave = selectedMeanings.size > 0 && selectedSentenceIndices.size > 0;
-
-  const toggleMeaning = (index: number) => {
-    const newSelected = new Set(selectedMeanings);
-    if (newSelected.has(index)) {
-      newSelected.delete(index);
-    } else {
-      newSelected.add(index);
+  const toggle = (key: 'meanings' | 'sentences' | 'explanations', index: number) => {
+    const selected = draft[key];
+    if (selected.includes(index)) {
+      updateDraft({ [key]: selected.filter(value => value !== index) });
+    } else if (key !== 'sentences' || selected.length < MAX_EXAMPLE_SENTENCES) {
+      updateDraft({ [key]: [...selected, index] });
     }
-    setSelectedMeanings(newSelected);
   };
+
+  const meanings = [...draft.meanings].sort((a, b) => a - b).map(index => suggestion.arabicMeanings[index]).filter(Boolean);
+  const sentences = [...draft.sentences].sort((a, b) => a - b).map(index => suggestion.exampleSentences[index]).filter(Boolean);
+  if (draft.arabicEdit?.trim()) meanings.push(draft.arabicEdit.trim());
+  if (draft.sentenceEdit?.trim()) sentences.unshift(draft.sentenceEdit.trim());
+  const canSave = !busy && meanings.length > 0 && sentences.length > 0;
 
   const handleSave = () => {
-    if (selectedMeanings.size > 0 && selectedSentenceIndices.size > 0) {
-      const meanings = Array.from(selectedMeanings)
-        .sort((a, b) => a - b)
-        .map(i => suggestion.arabicMeanings[i]);
-      const sentences = Array.from(selectedSentenceIndices)
-        .sort((a, b) => a - b)
-        .slice(0, MAX_EXAMPLE_SENTENCES)
-        .map(i => suggestion.exampleSentences[i])
-        .filter(Boolean);
-      const explanation = [
-        ...Array.from(selectedEnglishMeanings)
-          .sort((a, b) => a - b)
-          .map(index => explanationOptions[index]),
-        englishMeaning.trim(),
-      ].filter(Boolean).join('\n');
-      onSave(suggestion.english, meanings, sentences, topic, explanation || undefined);
-    }
+    if (!canSave) return;
+    const explanation = [
+      ...[...draft.explanations].sort((a, b) => a - b).map(index => explanationOptions[index]),
+      draft.english.trim(),
+    ].filter(Boolean).join('\n');
+    onSave(suggestion.english, meanings, sentences.slice(0, MAX_EXAMPLE_SENTENCES), topic, explanation || undefined);
   };
 
   return (
@@ -129,7 +123,7 @@ export default function WordSelector({
           {suggestion.arabicMeanings.map((meaning, index) => (
             <button
               key={index}
-              onClick={() => toggleMeaning(index)}
+              onClick={() => toggle('meanings', index)}
               className={`w-full text-right p-4 rounded-lg border transition-all flex items-center justify-between ${
                 selectedMeanings.has(index)
                   ? 'border-emerald-500 bg-emerald-500/20 text-white'
@@ -161,7 +155,7 @@ export default function WordSelector({
             <button
               key={index}
               type="button"
-              onClick={() => toggleSentence(index)}
+              onClick={() => toggle('sentences', index)}
               className={`w-full text-left p-4 rounded-lg border transition-all flex items-center justify-between ${
                 selectedSentenceIndices.has(index)
                   ? 'border-emerald-500 bg-emerald-500/20 text-white'
@@ -182,6 +176,21 @@ export default function WordSelector({
         )}
       </div>
 
+      {onDraftChange && (
+        <div className="mb-6 grid gap-3">
+          <label className="text-sm text-gray-300">
+            Add an Arabic meaning
+            <input dir="rtl" maxLength={1000} value={draft.arabicEdit ?? ''} onChange={event => updateDraft({ arabicEdit: event.target.value })}
+              className="mt-1 w-full rounded-lg border border-gray-600 bg-gray-700 p-2 text-white" />
+          </label>
+          <label className="text-sm text-gray-300">
+            Add an example sentence
+            <input maxLength={2000} value={draft.sentenceEdit ?? ''} onChange={event => updateDraft({ sentenceEdit: event.target.value })}
+              className="mt-1 w-full rounded-lg border border-gray-600 bg-gray-700 p-2 text-white" />
+          </label>
+        </div>
+      )}
+
       {/* English meanings are optional and none are selected automatically. */}
       <div className="mb-6">
         <p className="text-gray-400 text-sm uppercase tracking-wide mb-2">
@@ -194,7 +203,7 @@ export default function WordSelector({
               key={index}
               type="button"
               aria-pressed={selectedEnglishMeanings.has(index)}
-              onClick={() => toggleEnglishMeaning(index)}
+              onClick={() => toggle('explanations', index)}
               className={`w-full text-left p-4 rounded-lg border transition-all flex items-center justify-between ${
                 selectedEnglishMeanings.has(index)
                   ? 'border-amber-500 bg-amber-500/20 text-white'
@@ -216,8 +225,9 @@ export default function WordSelector({
         </label>
         <textarea
           id="custom-english-meaning"
-          value={englishMeaning}
-          onChange={(e) => setEnglishMeaning(e.target.value)}
+          value={draft.english}
+          maxLength={4000}
+          onChange={(e) => updateDraft({ english: e.target.value })}
           placeholder="A short explanation of what the word means in English..."
           className="w-full px-4 py-3 rounded-lg bg-gray-700 border border-gray-600 text-white placeholder-gray-500 focus:outline-none focus:border-emerald-500 mb-3"
           rows={2}
@@ -225,7 +235,10 @@ export default function WordSelector({
         {explanationOptions.length === 0 && (
           <button
             type="button"
-            onClick={() => void handleExplainWithAi()}
+            onClick={() => {
+              updateDraft({ explanations: [] });
+              void explainWord(suggestion.english);
+            }}
             disabled={isExplainingLoading}
             className="w-full sm:w-auto px-4 py-2 rounded-lg bg-amber-600 text-white hover:bg-amber-500 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -236,12 +249,13 @@ export default function WordSelector({
 
       {/* Actions */}
       <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
-        <button
+        {!hideSkip && <button
           onClick={onSkip}
+          disabled={busy}
           className="flex-1 px-6 py-3 rounded-lg border border-gray-600 text-gray-300 hover:bg-gray-700 transition-colors"
         >
-          Skip
-        </button>
+          {skipLabel}
+        </button>}
         <button
           onClick={handleSave}
           disabled={!canSave}
