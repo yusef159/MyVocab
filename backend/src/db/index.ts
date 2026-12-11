@@ -750,6 +750,19 @@ function writeAppStateValue(key: string, value: unknown): void {
   ).run(key, JSON.stringify(value ?? null), nowIso());
 }
 
+export function readSubtitleQueue<T>(): T | null {
+  return readAppStateValue<T>('subtitles:queue');
+}
+
+export function updateSubtitleQueue<T, R>(initial: () => T, update: (state: T) => R): R {
+  return db.transaction(() => {
+    const state = readSubtitleQueue<T>() ?? initial();
+    const result = update(state);
+    writeAppStateValue('subtitles:queue', state);
+    return result;
+  }).immediate();
+}
+
 export function getBackupRunStatus(): BackupRunStatus {
   const stored = readAppStateValue<BackupRunStatus>(BACKUP_RUN_STATUS_KEY);
   return {

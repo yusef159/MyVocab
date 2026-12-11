@@ -6,6 +6,8 @@ import dotenv from 'dotenv';
 import wordsRouter from './routes/words.js';
 import grammarRouter from './routes/grammar.js';
 import dataRouter from './routes/data.js';
+import subtitlesRouter from './routes/subtitles.js';
+import { startSubtitleWorker } from './services/subtitleQueue.js';
 import telegramRouter from './routes/telegram.js';
 import { startTelegramReminderScheduler } from './services/telegramReminder.js';
 import { initDatabase } from './db/index.js';
@@ -24,6 +26,7 @@ initDatabase();
 startAutoWordScheduler();
 startAutoBackupScheduler();
 startTelegramReminderScheduler();
+startSubtitleWorker();
 
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
@@ -33,6 +36,7 @@ app.use('/api/words', wordsRouter);
 app.use('/api/grammar', grammarRouter);
 app.use('/api/data', dataRouter);
 app.use('/api/telegram', telegramRouter);
+app.use('/api/subtitles', subtitlesRouter);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok' });
