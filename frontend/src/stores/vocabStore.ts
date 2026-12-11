@@ -233,7 +233,7 @@ interface VocabState {
     arabicMeanings?: string[],
     exampleSentences?: string[],
     englishMeaning?: string | null
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   importWords: (words: Array<{ english: string; arabicMeanings: string[]; exampleSentences: string[] }>) => Promise<{ added: number; skipped: number; skippedWords: string[] }>;
   updateWordReviewCounts: (id: string, correctCount: number, wrongCount: number) => Promise<void>;
   getWordReviewHistory: (wordId: string) => Promise<WordReviewEvent[]>;
@@ -629,8 +629,10 @@ export const useVocabStore = create<VocabState>((set, get) => ({
       await dbUpdateWordContent(id, updates);
       await get().loadWords();
       await get().loadProblemWords();
+      return true;
     } catch (error) {
       set({ error: 'Failed to update word' });
+      return false;
     }
   },
 

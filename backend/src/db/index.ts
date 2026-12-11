@@ -381,6 +381,12 @@ export function initDatabase(): void {
       FOREIGN KEY (word_id) REFERENCES words(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS word_import_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      undone INTEGER NOT NULL DEFAULT 0,
+      words TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS streak_data (
       id TEXT PRIMARY KEY,
       current_streak INTEGER NOT NULL DEFAULT 0,
@@ -1144,47 +1150,102 @@ export function getWordReviewHistory(wordId: string): WordReviewEvent[] {
   return rows.map(toReviewEvent);
 }
 
-export function bulkAddWords(
-  words: Array<{ english: string; arabicMeanings: string[]; exampleSentences: string[]; englishMeaning?: string }>
-): { added: number; skipped: number; skippedWords: string[] } {
-  const existingRows = db.prepare('SELECT english FROM words').all() as Array<{ english: string }>;
-  const existingSet = new Set(existingRows.map((w) => w.english.toLowerCase()));
-
-  const seenInImport = new Set<string>();
-  const skippedWords: string[] = [];
-
-  const insertStmt = db.prepare(`
+function prepareImportedWordInsert() {
+  return db.prepare(`
     INSERT INTO words (
       id, english, arabic_meanings, example_sentences, english_meaning, topic, status,
-      wrong_count, correct_count, streak, interval, created_at, last_reviewed_at
-    ) VALUES (?, ?, ?, ?, ?, NULL, 'new', 0, 0, 0, 0, ?, NULL)
+      wrong_count, correct_count, streak, interval, created_at, last_reviewed_at, tags
+    ) VALUES (?, ?, ?, ?, ?, NULL, 'new', 0, 0, 0, 0, ?, NULL, ?)
   `);
+}
 
-  let added = 0;
-  const tx = db.transaction(() => {
+export function bulkAddWords(
+  words: Array<{ english: string; arabicMeanings: string[]; exampleSentences: string[]; englishMeaning?: string; tags?: string[] }>,
+  trackImport = false,
+): { added: number; skipped: number; skippedWords: string[] } {
+  return db.transaction(() => {
+    const existingRows = db.prepare('SELECT english FROM words').all() as Array<{ english: string }>;
+    const seen = new Set(existingRows.map(word => word.english.toLowerCase()));
+    const skippedWords: string[] = [];
+    const snapshots: Word[] = [];
+    const insert = prepareImportedWordInsert();
+    const readWord = db.prepare('SELECT * FROM words WHERE id = ?');
+    let added = 0;
     for (const word of words) {
       const english = normalizeEnglishWord(word.english);
-      const lower = english.toLowerCase();
-      if (!english || existingSet.has(lower) || seenInImport.has(lower)) {
+      if (!english || seen.has(english)) {
         skippedWords.push(word.english);
         continue;
       }
-      seenInImport.add(lower);
-      insertStmt.run(
-        randomUUID(),
+      seen.add(english);
+      const id = randomUUID();
+      insert.run(
+        id,
         english,
         JSON.stringify(word.arabicMeanings ?? []),
         JSON.stringify(normalizeSentences(word.exampleSentences ?? [])),
         word.englishMeaning?.trim() || null,
-        nowIso()
+        nowIso(),
+        '[]'
       );
+      if (word.tags?.length) setWordTags(id, word.tags);
+      if (trackImport) snapshots.push(toWord(readWord.get(id) as Record<string, unknown>));
       added += 1;
     }
-  });
-
-  tx();
-  return { added, skipped: skippedWords.length, skippedWords };
+    if (snapshots.length) {
+      db.prepare('DELETE FROM word_import_history WHERE undone = 1').run();
+      db.prepare('INSERT INTO word_import_history (words) VALUES (?)').run(JSON.stringify(snapshots));
+    }
+    return { added, skipped: skippedWords.length, skippedWords };
+  }).immediate();
 }
+
+export type WordImportAction = 'undo' | 'redo';
+
+export function getWordImportHistory(): Record<WordImportAction, number | null> {
+  return db.prepare(`
+    SELECT max(CASE WHEN undone = 0 THEN id END) AS undo,
+           min(CASE WHEN undone = 1 THEN id END) AS redo
+    FROM word_import_history
+  `).get() as Record<WordImportAction, number | null>;
+}
+
+export function changeWordImportHistory(action: WordImportAction, id: number) {
+  return db.transaction(() => {
+    if (getWordImportHistory()[action] !== id) {
+      return { error: 'Import history changed. Open the Data menu and try again.' };
+    }
+    const batch = db.prepare('SELECT words FROM word_import_history WHERE id = ?').get(id) as { words: string };
+    const words = JSON.parse(batch.words) as Word[];
+    if (action === 'undo') {
+      const readWord = db.prepare('SELECT * FROM words WHERE id = ?');
+      const hasReview = db.prepare('SELECT 1 FROM word_review_events WHERE word_id = ? LIMIT 1');
+      for (const word of words) {
+        const current = readWord.get(word.id) as Record<string, unknown> | undefined;
+        if (!current || JSON.stringify(toWord(current)) !== JSON.stringify(word) || hasReview.get(word.id)) {
+          return { error: `Cannot undo this import because "${word.english}" was edited, reviewed, or deleted after import.` };
+        }
+      }
+      const remove = db.prepare('DELETE FROM words WHERE id = ?');
+      for (const word of words) remove.run(word.id);
+    } else {
+      const exists = db.prepare('SELECT 1 FROM words WHERE id = ? OR english = ?');
+      for (const word of words) {
+        if (exists.get(word.id, word.english)) {
+          return { error: `Cannot redo this import because "${word.english}" already exists.` };
+        }
+      }
+      const insert = prepareImportedWordInsert();
+      for (const word of words) {
+        insert.run(word.id, word.english, JSON.stringify(word.arabicMeanings), JSON.stringify(word.exampleSentences),
+          word.englishMeaning ?? null, word.createdAt, JSON.stringify(word.tags ?? []));
+      }
+    }
+    db.prepare('UPDATE word_import_history SET undone = ? WHERE id = ?').run(action === 'undo' ? 1 : 0, id);
+    return { count: words.length };
+  }).immediate();
+}
+
 
 export function getWordStats(): { total: number; known: number; problem: number; new: number } {
   const total = Number((db.prepare('SELECT COUNT(*) AS c FROM words').get() as { c: number }).c);
@@ -1464,6 +1525,7 @@ export function importFullBackup(payload: BackupPayloadV1): {
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM word_review_events').run();
     db.prepare('DELETE FROM words').run();
+    db.prepare('DELETE FROM word_import_history').run();
     db.prepare('DELETE FROM word_tags').run();
     db.prepare('DELETE FROM streak_data').run();
     db.prepare('DELETE FROM daily_review_counts').run();

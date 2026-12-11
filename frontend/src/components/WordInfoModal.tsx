@@ -151,6 +151,8 @@ export default function WordInfoModal({ wordId, onClose }: WordInfoModalProps) {
   const [selectedMeaningIndices, setSelectedMeaningIndices] = useState<number[]>([]);
   const [selectedSentenceIndices, setSelectedSentenceIndices] = useState<Set<number>>(new Set());
   const [selectedExplainIndex, setSelectedExplainIndex] = useState<number | null>(null);
+  const [isDeletingExplanation, setIsDeletingExplanation] = useState(false);
+  const [explanationError, setExplanationError] = useState('');
   const [isEditingCounts, setIsEditingCounts] = useState(false);
   const [editCorrectCount, setEditCorrectCount] = useState(0);
   const [editWrongCount, setEditWrongCount] = useState(0);
@@ -215,6 +217,7 @@ export default function WordInfoModal({ wordId, onClose }: WordInfoModalProps) {
 
   const handleExplainWord = async () => {
     if (!word) return;
+    setExplanationError('');
     setMode('explain');
     setSelectedExplainIndex(null);
     await explainWord(word.english);
@@ -233,6 +236,15 @@ export default function WordInfoModal({ wordId, onClose }: WordInfoModalProps) {
     await updateWordContent(word.id, undefined, undefined, meaning);
     setMode('view');
     clearEnglishExplanation();
+  };
+
+  const handleDeleteEnglishExplanation = async () => {
+    if (!word || isDeletingExplanation) return;
+    setExplanationError('');
+    setIsDeletingExplanation(true);
+    const deleted = await updateWordContent(word.id, undefined, undefined, null);
+    setIsDeletingExplanation(false);
+    if (!deleted) setExplanationError('Could not delete the English explanation. Try again.');
   };
 
   useEffect(() => {
@@ -888,16 +900,28 @@ export default function WordInfoModal({ wordId, onClose }: WordInfoModalProps) {
             )}
 
             <div className="mt-6 pt-6 border-t border-gray-700">
-              <div className="flex items-center justify-between mb-2">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-gray-400 text-xs uppercase tracking-wide">English meaning</p>
                 {word.englishMeaning?.trim() && (
-                  <button
-                    type="button"
-                    onClick={handleExplainWord}
-                    className="text-xs text-amber-400 hover:text-amber-300 hover:underline"
-                  >
-                    Change
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleExplainWord}
+                      disabled={isDeletingExplanation}
+                      className="rounded-md px-2 py-1.5 text-xs text-amber-400 enabled:hover:bg-amber-400/10 disabled:opacity-50"
+                    >
+                      Change
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteEnglishExplanation}
+                      disabled={isDeletingExplanation}
+                      aria-label="Delete English explanation"
+                      className="rounded-md px-2 py-1.5 text-xs text-red-300 enabled:hover:bg-red-500/10 disabled:opacity-50"
+                    >
+                      {isDeletingExplanation ? 'Deleting…' : 'Delete'}
+                    </button>
+                  </div>
                 )}
               </div>
               {word.englishMeaning?.trim() ? (
@@ -908,11 +932,13 @@ export default function WordInfoModal({ wordId, onClose }: WordInfoModalProps) {
                 <button
                   type="button"
                   onClick={handleExplainWord}
-                  className="w-full px-3 py-2 rounded-lg bg-amber-600 text-white hover:bg-amber-500 transition-colors text-sm font-medium"
+                  disabled={isDeletingExplanation}
+                  className="w-full px-3 py-2 rounded-lg bg-amber-600 text-white hover:bg-amber-500 transition-colors text-sm font-medium disabled:opacity-50"
                 >
                   Explain with AI
                 </button>
               )}
+              {explanationError && <p role="alert" className="mt-2 text-sm text-red-300">{explanationError}</p>}
             </div>
           </>
         )}

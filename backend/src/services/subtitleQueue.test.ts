@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addWord, getAllWords, initDatabase } from '../db/index.js';
 import {
-  addSubtitleImport, parseSubtitleBatches, processSubtitleTask, queueView, removeQueuedWord,
+  addSubtitleImport, importWordList, parseSubtitleBatches, processSubtitleTask, queueView, removeQueuedWord,
   saveQueuedWord, startSubtitleSession, updateQueue,
 } from './subtitleQueue.js';
 
@@ -68,4 +68,69 @@ test('retries extraction, filters duplicates, saves selected words with sticky t
   assert.deepEqual(queueView().words, []);
   assert.equal(queueView().session?.remaining, 0);
   assert.equal(queueView().session?.total, 1);
+});
+
+test('imports text files without requiring subtitle timestamps', async () => {
+  initDatabase();
+  assert.equal(addSubtitleImport('empty.txt', 'C1', '\uFEFF\r\n  '), false);
+  assert.ok(addSubtitleImport('essay.TXT', 'C1', 'Her response\r\nwas unequivocal.'));
+
+  await processSubtitleTask(async (_instructions, input) => {
+    assert.deepEqual(input, {
+      minimum: 'C1',
+      cues: [{ index: 0, text: 'Her response was unequivocal.' }],
+    });
+    return { terms: [{ english: 'unequivocal', surface: 'unequivocal', cue: 0, level: 'C1' }] };
+  });
+
+  assert.equal(queueView().imports.at(-1)?.status, 'done');
+  const [{ english, excerpt, source, timestamp }] = queueView().words;
+  assert.deepEqual({ english, excerpt, source, timestamp }, {
+    english: 'unequivocal',
+    excerpt: 'Her response was unequivocal.',
+    source: 'essay.TXT',
+    timestamp: '',
+  });
+});
+
+test('queues a prepared list directly and generates details only for selected entries', async () => {
+  initDatabase();
+  addWord({ english: 'fastidious', arabicMeanings: ['دقيق'], exampleSentences: ['She was fastidious.'] });
+  const analysisJobs = queueView().imports.length;
+  assert.match(importWordList('words.txt', 'valid\n\tMissing term').error ?? '', /line 2/);
+  assert.equal(queueView().words.some(word => word.english === 'valid'), false);
+  assert.deepEqual(importWordList('words.txt', '\uFEFF1. Red herring\tThat clue was a red herring.\r\n- assiduous\nASSIDUOUS\nfastidious'), { added: 2 });
+  assert.deepEqual(importWordList('duplicate.txt', 'Assiduous\nFastidious'), { added: 0 });
+  assert.equal(queueView().imports.length, analysisJobs);
+
+  const imported = queueView().words.filter(word => word.source === 'words.txt');
+  assert.deepEqual(imported.map(({ english, excerpt, timestamp, level }) => ({ english, excerpt, timestamp, level })), [
+    { english: 'red herring', excerpt: 'That clue was a red herring.', timestamp: '', level: undefined },
+    { english: 'assiduous', excerpt: '', timestamp: '', level: undefined },
+  ]);
+  const requests: unknown[] = [];
+  const model = async (_instructions: string, input: unknown) => {
+    requests.push(input);
+    return {
+      arabicMeanings: ['مجتهد'],
+      exampleSentences: ['Her assiduous research paid off.'],
+      englishMeaningOptions: ['Showing care and persistence.'],
+    };
+  };
+  await processSubtitleTask(model);
+  assert.deepEqual(requests, []);
+
+  assert.ok(startSubtitleSession([imported[1].id]));
+  await processSubtitleTask(model);
+  assert.deepEqual(requests, [{ english: 'assiduous', excerpt: undefined }]);
+  const session = queueView().session!;
+  const suggestion = session.current?.suggestion;
+  assert.deepEqual(suggestion?.exampleSentences, ['Her assiduous research paid off.']);
+  assert.ok(saveQueuedWord(session.id, imported[1].id, {
+    arabicMeanings: suggestion!.arabicMeanings,
+    exampleSentences: suggestion!.exampleSentences,
+    englishMeaning: suggestion!.englishMeaningOptions[0],
+  }));
+  assert.equal(queueView().session?.remaining, 0);
+  assert.ok(queueView().words.some(word => word.id === imported[0].id));
 });

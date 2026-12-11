@@ -170,7 +170,7 @@ export async function analyzeSubtitleVocabulary(instructions: string, input: unk
   }, { timeout: 90_000, maxRetries: 1 });
   const choice = completion.choices[0];
   if (!choice?.message.content || choice.finish_reason !== 'stop') {
-    throw new Error('Incomplete subtitle analysis');
+    throw new Error('Incomplete vocabulary analysis');
   }
   return JSON.parse(choice.message.content);
 }

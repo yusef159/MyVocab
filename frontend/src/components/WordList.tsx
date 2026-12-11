@@ -6,7 +6,10 @@ import VirtualWordList from './VirtualWordList';
 import { useVocabStore } from '../stores/vocabStore';
 import type { Word } from '../types';
 import { MAX_EXAMPLE_SENTENCES } from '../types';
-import { exportFullBackup, exportLegacyIndexedDbBackup, importFullBackup, refreshWordIntervals } from '../db';
+import {
+  changeWordImportHistory, exportFullBackup, exportLegacyIndexedDbBackup, getWordImportHistory,
+  importFullBackup, importJsonWords, refreshWordIntervals, type WordImportHistory,
+} from '../db';
 import { useNavigate } from 'react-router-dom';
 
 const WordInfoModal = lazy(() => import('./WordInfoModal'));
@@ -14,12 +17,14 @@ const WordInfoModal = lazy(() => import('./WordInfoModal'));
 export default function WordList() {
   const navigate = useNavigate();
   const {
-    words, isLoading, loadWords, removeWord, importWords, autoSchedule, loadAutoSchedule,
+    words, isLoading, loadWords, loadTags, loadStats, removeWord, importWords, autoSchedule, loadAutoSchedule,
     loadProblemStreakGoal, problemStreakGoal,
   } = useVocabStore(useShallow(state => ({
     words: state.words,
     isLoading: state.isLoading,
     loadWords: state.loadWords,
+    loadTags: state.loadTags,
+    loadStats: state.loadStats,
     removeWord: state.removeWord,
     importWords: state.importWords,
     autoSchedule: state.autoSchedule,
@@ -46,21 +51,91 @@ export default function WordList() {
   const [learningMax, setLearningMax] = useState(100);
   const [wordToDelete, setWordToDelete] = useState<Word | null>(null);
   const [importMessage, setImportMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isImportingWords, setIsImportingWords] = useState(false);
+  const [importHistory, setImportHistory] = useState<WordImportHistory | null>(null);
+  const [importHistoryError, setImportHistoryError] = useState(false);
+  const [isChangingImport, setIsChangingImport] = useState(false);
   const [isRefreshingIntervals, setIsRefreshingIntervals] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const jsonFileInputRef = useRef<HTMLInputElement>(null);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const dataMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showDataMenu) return;
+    let active = true;
+    void getWordImportHistory().then(history => {
+      if (active) setImportHistory(history);
+    }).catch(() => {
+      if (active) setImportHistoryError(true);
+    });
+    return () => { active = false; };
+  }, [showDataMenu, isImportingWords, isChangingImport]);
+
+  const handleChangeImport = async (action: keyof WordImportHistory) => {
+    const id = importHistory?.[action];
+    if (id == null || isChangingImport || isImportingWords) return;
+    setShowDataMenu(false);
+    setImportMessage(null);
+    setIsChangingImport(true);
+    try {
+      const count = await changeWordImportHistory(action, id);
+      await Promise.allSettled([loadWords(), loadStats(), loadTags()]);
+      setImportMessage({
+        type: 'success',
+        text: `${action === 'undo' ? 'Import undone. Removed' : 'Import redone. Restored'} ${count} ${count === 1 ? 'word' : 'words'}.`,
+      });
+    } catch (error) {
+      setImportMessage({ type: 'error', text: error instanceof Error ? error.message : 'Could not update import history.' });
+    } finally {
+      setIsChangingImport(false);
+    }
+  };
 
   const handleDelete = async (word: Word) => {
     await removeWord(word.id);
     setWordToDelete(null);
   };
 
+  const handleJsonImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    setImportMessage(null);
+    setIsImportingWords(true);
+    try {
+      const text = await file.text();
+      let data: unknown;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error('The file contains invalid JSON. Check the syntax and try again.');
+      }
+      if (!Array.isArray(data)) throw new Error('Use a JSON array of word entries.');
+
+      const { added, skipped } = await importJsonWords(data);
+      await Promise.allSettled([loadWords(), loadTags()]);
+      setImportMessage({
+        type: 'success',
+        text: added === 0 && skipped
+          ? 'All entries already exist in your vocabulary.'
+          : `Imported ${added} ${added === 1 ? 'word' : 'words'}.${skipped ? ` Skipped ${skipped} duplicate ${skipped === 1 ? 'entry' : 'entries'}.` : ''}`,
+      });
+    } catch (error) {
+      setImportMessage({ type: 'error', text: error instanceof Error ? error.message : 'Failed to import the JSON file.' });
+    } finally {
+      setIsImportingWords(false);
+    }
+  };
+
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
     if (!file) return;
 
+    setImportMessage(null);
+    setIsImportingWords(true);
     try {
       const [XLSX, data] = await Promise.all([import('xlsx'), file.arrayBuffer()]);
       const workbook = XLSX.read(data);
@@ -93,6 +168,7 @@ export default function WordList() {
       }
 
       const result = await importWords(wordsToImport);
+      if (result.added === 0 && result.skipped === 0) throw new Error('Import failed');
       
       if (result.added === 0 && result.skipped > 0) {
         setImportMessage({ 
@@ -108,15 +184,10 @@ export default function WordList() {
         setImportMessage({ type: 'success', text: `Successfully imported ${result.added} words!` });
       }
       
-      // Clear the message after 7 seconds (longer to read if there are skipped words)
-      setTimeout(() => setImportMessage(null), 7000);
-    } catch (error) {
+    } catch {
       setImportMessage({ type: 'error', text: 'Failed to import file. Make sure it\'s a valid Excel file.' });
-    }
-    
-    // Reset the input
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
+    } finally {
+      setIsImportingWords(false);
     }
   };
 
@@ -315,6 +386,13 @@ export default function WordList() {
           />
           <input
             type="file"
+            ref={jsonFileInputRef}
+            onChange={handleJsonImport}
+            accept=".json,application/json"
+            className="hidden"
+          />
+          <input
+            type="file"
             ref={backupFileInputRef}
             onChange={handleBackupImport}
             accept=".json"
@@ -334,7 +412,11 @@ export default function WordList() {
             <div className="relative" ref={dataMenuRef}>
               <button
                 type="button"
-                onClick={() => setShowDataMenu((prev) => !prev)}
+                onClick={() => {
+                  setImportHistory(null);
+                  setImportHistoryError(false);
+                  setShowDataMenu(!showDataMenu);
+                }}
                 aria-expanded={showDataMenu}
                 aria-controls="my-words-data-menu"
                 className="inline-flex items-center gap-2 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm font-medium text-gray-200 transition-colors hover:border-gray-600 hover:bg-gray-700"
@@ -365,7 +447,7 @@ export default function WordList() {
               {showDataMenu && (
                 <div
                   id="my-words-data-menu"
-                  className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-gray-700 bg-gray-800/95 p-2 shadow-2xl backdrop-blur"
+                  className="absolute right-0 z-20 mt-2 max-h-[65vh] w-64 overflow-y-auto rounded-xl border border-gray-700 bg-gray-800/95 p-2 shadow-2xl backdrop-blur"
                 >
                   <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Excel</p>
                   <button
@@ -374,7 +456,8 @@ export default function WordList() {
                       setShowDataMenu(false);
                       fileInputRef.current?.click();
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-gray-200 transition-colors hover:bg-gray-700"
+                    disabled={isImportingWords || isChangingImport}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-gray-200 transition-colors hover:bg-gray-700 disabled:opacity-50"
                     title="Import from Excel"
                   >
                     <svg className="h-4 w-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -398,7 +481,21 @@ export default function WordList() {
                   </button>
 
                   <div className="my-1 border-t border-gray-700" />
-                  <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Backup JSON</p>
+                  <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">JSON</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDataMenu(false);
+                      jsonFileInputRef.current?.click();
+                    }}
+                    disabled={isImportingWords || isChangingImport}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-gray-200 transition-colors hover:bg-gray-700 disabled:opacity-50"
+                  >
+                    <svg aria-hidden="true" className="h-4 w-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 9m4-4v12" />
+                    </svg>
+                    Import words from JSON
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -427,6 +524,22 @@ export default function WordList() {
                     </svg>
                     Restore backup JSON
                   </button>
+
+                  <div className="my-1 border-t border-gray-700" />
+                  <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Import history</p>
+                  {(['undo', 'redo'] as const).map(action => (
+                    <button
+                      key={action}
+                      type="button"
+                      onClick={() => void handleChangeImport(action)}
+                      disabled={importHistory?.[action] == null || isImportingWords || isChangingImport}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-gray-200 transition-colors enabled:hover:bg-gray-700 disabled:opacity-50"
+                    >
+                      <span aria-hidden="true" className="w-4 text-center text-lg leading-4 text-sky-400">{action === 'undo' ? '↶' : '↷'}</span>
+                      {action === 'undo' ? 'Undo import' : 'Redo import'}
+                    </button>
+                  ))}
+                  {importHistoryError && <p role="alert" className="px-2 py-1 text-xs text-red-300">Could not load import history.</p>}
 
                   <div className="my-1 border-t border-gray-700" />
                   <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Migration</p>
@@ -467,7 +580,7 @@ export default function WordList() {
 
         {/* Import/Export Message */}
         {importMessage && (
-          <div className={`p-4 rounded-lg flex items-center gap-3 ${
+          <div role={importMessage.type === 'error' ? 'alert' : 'status'} className={`p-4 rounded-lg flex items-center gap-3 ${
             importMessage.type === 'success'
               ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-400'
               : 'bg-red-500/20 border border-red-500/50 text-red-400'

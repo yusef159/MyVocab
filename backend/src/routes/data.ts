@@ -4,6 +4,7 @@ import {
   addWord,
   getTags,
   bulkAddWords,
+  changeWordImportHistory,
   deleteWord,
   exportFullBackup,
   getAllGrammarProgress,
@@ -19,6 +20,7 @@ import {
   getStreakData,
   getVocabularyProgress,
   getWordReviewHistory,
+  getWordImportHistory,
   getWordStats,
   getWordsByStatus,
   importFullBackup,
@@ -72,6 +74,49 @@ const importWordsSchema = z.array(
     exampleSentences: z.array(z.string()).default(['']),
   })
 );
+
+const requiredJsonText = (message: string) =>
+  z.string({ required_error: message, invalid_type_error: message }).trim().min(1, message);
+
+const requiredJsonTexts = (field: string, description: string) => {
+  const message = `Provide at least one ${description} in the "${field}" array.`;
+  return z.array(requiredJsonText(`Each entry in "${field}" must be non-empty text.`), {
+    required_error: message,
+    invalid_type_error: message,
+  }).min(1, message);
+};
+
+const normalizeExampleText = (text: string) => text.normalize('NFKC').replace(/[‘’]/g, "'").replace(/\s+/g, ' ');
+
+const importJsonWordsSchema = z.array(z.object({
+  english: requiredJsonText('Provide a word or phrase in "english".').regex(/\p{L}/u, 'Provide a word or phrase in "english".'),
+  arabicMeanings: requiredJsonTexts('arabicMeanings', 'meaning'),
+  exampleSentences: requiredJsonTexts('exampleSentences', 'example sentence'),
+  englishMeaning: z.string({ invalid_type_error: '"englishMeaning" must be text when provided.' }).trim().nullish()
+    .transform(value => value || undefined),
+  tags: z.array(z.string().trim().min(1, 'Tag names cannot be empty.').max(80, 'Tag names must be 80 characters or fewer.'), {
+    invalid_type_error: 'Provide "tags" as an array of tag names, such as ["Breaking Bad"].',
+  }).optional(),
+}, { invalid_type_error: 'Each entry must be a JSON object.' }).transform((word, ctx) => {
+  const phrase = normalizeExampleText(word.english).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])${phrase}(?![\\p{L}\\p{M}\\p{N}_])`, 'iu');
+  const matchIndex = word.exampleSentences.findIndex(sentence => pattern.test(normalizeExampleText(sentence)));
+  if (matchIndex < 0) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['exampleSentences'],
+      message: `At least one example sentence must contain "${word.english}".`,
+    });
+    return z.NEVER;
+  }
+
+  // Keep a matching example even when bulk storage keeps only the first three sentences.
+  if (matchIndex > 0) {
+    const [matchingSentence] = word.exampleSentences.splice(matchIndex, 1);
+    word.exampleSentences.unshift(matchingSentence);
+  }
+  return word;
+}), { invalid_type_error: 'Use a JSON array of word entries.' }).min(1, 'Add at least one word entry to the JSON array.');
 
 const grammarProgressSchema = z.object({
   skillId: z.string().min(1),
@@ -246,7 +291,30 @@ router.post('/words/import', (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid request', details: parsed.error.errors });
   }
-  const result = bulkAddWords(parsed.data);
+  const result = bulkAddWords(parsed.data, true);
+  res.json(result);
+});
+
+router.post('/words/import-json', (req, res) => {
+  const parsed = importJsonWordsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const index = issue.path[0];
+    const entry = typeof index === 'number' ? `Entry ${index + 1}. ` : '';
+    return res.status(400).json({ error: `${entry}${issue.message}` });
+  }
+  res.json(bulkAddWords(parsed.data, true));
+});
+
+router.get('/words/import-history', (_req, res) => {
+  res.json(getWordImportHistory());
+});
+
+router.post('/words/import-history', (req, res) => {
+  const parsed = z.object({ action: z.enum(['undo', 'redo']), id: z.number().int().positive() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Choose an import to undo or redo.' });
+  const result = changeWordImportHistory(parsed.data.action, parsed.data.id);
+  if ('error' in result) return res.status(409).json(result);
   res.json(result);
 });
 

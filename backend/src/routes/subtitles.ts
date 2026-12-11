@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { addSubtitleImport, queueView, removeQueuedWord, saveQueuedWord, startSubtitleSession, updateQueue } from '../services/subtitleQueue.js';
+import { addSubtitleImport, importWordList, queueView, removeQueuedWord, saveQueuedWord, startSubtitleSession, updateQueue } from '../services/subtitleQueue.js';
 
 const router = Router();
 const id = z.string().uuid();
@@ -17,17 +17,30 @@ const draft = z.object({
 
 router.get('/', (_req, res) => res.json(queueView()));
 
+const importFile = z.object({
+  name: z.string().trim().max(255),
+  content: z.string().min(1).max(1_000_000),
+});
+
 router.post('/imports', (req, res) => {
-  const input = z.object({
-    name: z.string().trim().max(255).regex(/\.(srt|vtt)$/i),
+  const input = importFile.extend({
+    name: z.string().trim().max(255).regex(/\.(txt|srt|vtt)$/i),
     minimum: z.enum(['B2', 'C1']),
-    content: z.string().min(1).max(1_000_000),
   }).safeParse(req.body);
-  if (!input.success) return res.status(400).json({ error: 'Choose an SRT or VTT file under 1 MB.' });
-  if (!process.env.OPENAI_API_KEY) return res.status(503).json({ error: 'Configure OPENAI_API_KEY on the server to analyze subtitles.' });
+  if (!input.success) return res.status(400).json({ error: 'Choose a TXT, SRT or VTT file up to 1 MB.' });
+  if (!process.env.OPENAI_API_KEY) return res.status(503).json({ error: 'Configure OPENAI_API_KEY on the server to analyze files.' });
   const { name, minimum, content } = input.data;
-  if (!addSubtitleImport(name, minimum, content)) return res.status(400).json({ error: 'No readable subtitle cues were found.' });
+  if (!addSubtitleImport(name, minimum, content)) return res.status(400).json({ error: 'No readable text was found in the file.' });
   res.status(202).json(queueView());
+});
+
+router.post('/word-lists', (req, res) => {
+  const input = importFile.refine(({ name }) => /\.txt$/i.test(name)).safeParse(req.body);
+  if (!input.success) return res.status(400).json({ error: 'Choose a TXT word list up to 1 MB.' });
+  const { name, content } = input.data;
+  const result = importWordList(name, content);
+  if (result.error) return res.status(400).json({ error: result.error });
+  res.status(201).json({ ...queueView(), importedCount: result.added });
 });
 
 router.post('/imports/:id/retry', (req, res) => {

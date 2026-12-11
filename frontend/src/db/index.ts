@@ -143,6 +143,37 @@ export async function bulkAddWords(words: Array<{
   return res.data;
 }
 
+export async function importJsonWords(words: unknown[]): Promise<{ added: number; skipped: number }> {
+  try {
+    const res = await axios.post<{ added: number; skipped: number }>(`${API_URL}/api/data/words/import-json`, words);
+    return res.data;
+  } catch (error) {
+    if (axios.isAxiosError<{ error?: string }>(error)) {
+      if (error.response?.status === 413) throw new Error('The JSON file is too large. Upload a file up to 5 MB.');
+      const message = error.response?.data?.error;
+      if (typeof message === 'string') throw new Error(message);
+    }
+    throw new Error('Could not import the JSON file. Check your connection and try again.');
+  }
+}
+
+export type WordImportHistory = Record<'undo' | 'redo', number | null>;
+
+export async function getWordImportHistory(): Promise<WordImportHistory> {
+  const response = await axios.get<WordImportHistory>(`${API_URL}/api/data/words/import-history`);
+  return response.data;
+}
+
+export async function changeWordImportHistory(action: keyof WordImportHistory, id: number): Promise<number> {
+  try {
+    const response = await axios.post<{ count: number }>(`${API_URL}/api/data/words/import-history`, { action, id });
+    return response.data.count;
+  } catch (error) {
+    const message = axios.isAxiosError<{ error?: string }>(error) ? error.response?.data?.error : undefined;
+    throw new Error(typeof message === 'string' ? message : 'Could not update import history. Try again.');
+  }
+}
+
 export async function getWordStats(): Promise<{
   total: number;
   known: number;
