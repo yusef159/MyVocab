@@ -35,9 +35,9 @@ function getLearningSummary(activity: DailyReviewCount[], period: Period, today:
   const month = current.getUTCMonth();
   const todayTime = current.getTime();
 
-  const monday = todayTime - ((current.getUTCDay() + 6) % 7) * DAY_MS;
+  const sunday = todayTime - current.getUTCDay() * DAY_MS;
   const windows = {
-    Week: { start: monday, end: monday + 7 * DAY_MS, previous: monday - 7 * DAY_MS },
+    Week: { start: sunday, end: sunday + 7 * DAY_MS, previous: sunday - 7 * DAY_MS },
     Month: {
       start: Date.UTC(year, month, 1),
       end: Date.UTC(year, month + 1, 1),
