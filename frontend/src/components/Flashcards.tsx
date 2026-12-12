@@ -21,17 +21,7 @@ import {
 import type { Word } from '../types';
 import { setRiskSessionCompletedToday } from './RiskWordsReminder';
 import TestSession from './TestSession';
-
-// Text-to-speech: speak a word or phrase in English
-function speakText(text: string) {
-  if ('speechSynthesis' in window && text?.trim()) {
-    speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text.trim());
-    utterance.lang = 'en-US';
-    utterance.rate = 0.9;
-    speechSynthesis.speak(utterance);
-  }
-}
+import { createFlashcardSpeech } from '../lib/flashcardSpeech';
 
 // Fisher-Yates shuffle algorithm
 function shuffleArray<T>(array: T[]): T[] {
@@ -184,8 +174,29 @@ export default function Flashcards() {
     }
   }, [isMuted]);
   const [isSentenceAutoSpeak, setIsSentenceAutoSpeak] = useState(false);
-  const lastSpokenWordRef = useRef<string | null>(null);
-  const lastSpokenSentenceRef = useRef<string | null>(null);
+  const lastAutoWordRef = useRef<string | null>(null);
+  const [speech] = useState(createFlashcardSpeech);
+  const [speechError, setSpeechError] = useState<string | null>(null);
+  const playSpeech = useCallback((text: string) => {
+    setSpeechError(null);
+    speech.speak(text, (error) => setSpeechError(
+      error === 'unsupported' ? 'This browser doesn’t support pronunciation.'
+        : error === 'not-allowed' ? 'Tap Listen to play pronunciation.'
+        : 'Pronunciation couldn’t play. Tap Listen to try again.'
+    ));
+  }, [speech]);
+
+  useEffect(() => speech.stop, [speech]);
+  useEffect(() => {
+    if (sessionStarted && !sessionComplete) return;
+    speech.stop();
+    setSpeechError(null);
+  }, [sessionStarted, sessionComplete, speech]);
+
+  const playCardWord = useCallback((word: Word, index: number) => {
+    lastAutoWordRef.current = `${word.id}-${index}`;
+    playSpeech(word.english);
+  }, [playSpeech]);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const swipeGestureRef = useRef(createFlashcardSwipe());
   const swipeTouchIdRef = useRef<number | null>(null);
@@ -360,38 +371,18 @@ export default function Flashcards() {
     }
   }, [filterType]);
 
-  // Auto-speak word when card changes (if not muted), but avoid speaking the same card twice
+  // Request auto-speech once per card, even if the word data refreshes.
   useEffect(() => {
     const word = shuffledWords[currentIndex];
     if (!word || !sessionStarted || sessionComplete || isMuted) return;
 
     const key = `${word.id}-${currentIndex}`;
-    if (lastSpokenWordRef.current === key) return;
+    if (lastAutoWordRef.current === key) return;
 
-    lastSpokenWordRef.current = key;
-    speakText(word.english);
-  }, [currentIndex, sessionStarted, sessionComplete, isMuted, shuffledWords]);
+    playCardWord(word, currentIndex);
+  }, [currentIndex, sessionStarted, sessionComplete, isMuted, shuffledWords, playCardWord]);
 
-  // Auto-speak sentence when card is flipped (if sentence auto-speak is on)
-  useEffect(() => {
-    const word = shuffledWords[currentIndex];
-    const firstSentence = word?.exampleSentences?.filter(Boolean)[0];
-    if (!isFlipped || !firstSentence || !sessionStarted || sessionComplete || !isSentenceAutoSpeak) return;
-
-    const key = `${word.id}-${currentIndex}`;
-    if (lastSpokenSentenceRef.current === key) return;
-
-    lastSpokenSentenceRef.current = key;
-    speakText(firstSentence);
-  }, [isFlipped, currentIndex, shuffledWords, sessionStarted, sessionComplete, isSentenceAutoSpeak]);
-
-  useEffect(() => {
-    if (!isFlipped) {
-      lastSpokenSentenceRef.current = null;
-    }
-  }, [isFlipped]);
-
-  // Calculate word counts for each filter option
+  // Calculate word counts for each filter option.
   const filterCounts = useMemo(() => {
     const words = taggedWords;
     const riskWords = taggedRiskWords;
@@ -465,7 +456,10 @@ export default function Flashcards() {
 
   const handleFlip = () => {
     if (isSavingReview) return;
-    setIsFlipped(!isFlipped);
+    const next = !isFlipped;
+    setIsFlipped(next);
+    const sentence = currentWord?.exampleSentences?.find(text => text?.trim());
+    if (next && isSentenceAutoSpeak && sentence) playSpeech(sentence);
   };
 
   const handleCardTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -688,6 +682,7 @@ export default function Flashcards() {
       switch (e.key) {
         case ' ':
         case 'Spacebar':
+          if (e.target instanceof HTMLButtonElement) return;
           e.preventDefault();
           handleSpeakSentence();
           break;
@@ -715,8 +710,8 @@ export default function Flashcards() {
     const filtered = eligibleWords;
     if (filtered.length > 0) {
       const shuffled = shuffleArray(filtered).slice(0, effectiveSessionSize);
-      lastSpokenWordRef.current = null;
-      lastSpokenSentenceRef.current = null;
+      lastAutoWordRef.current = null;
+      if (!isMuted) playCardWord(shuffled[0], 0);
       setShuffledWords(shuffled);
       setCurrentIndex(0);
       setIsFlipped(false);
@@ -745,8 +740,7 @@ export default function Flashcards() {
     setSessionProblemCount(0);
     setTestSessionWords(null);
     setIsRiskReminderSession(false);
-    lastSpokenWordRef.current = null;
-    lastSpokenSentenceRef.current = null;
+    lastAutoWordRef.current = null;
     setShowInstructions(false);
   }, []);
 
@@ -762,8 +756,8 @@ export default function Flashcards() {
     if (shuffledWords.length === 0) return;
     // Shuffle the current session's words to change the order
     const shuffled = shuffleArray(shuffledWords);
-    lastSpokenWordRef.current = null;
-    lastSpokenSentenceRef.current = null;
+    lastAutoWordRef.current = null;
+    if (!isMuted) playCardWord(shuffled[0], 0);
     setShuffledWords(shuffled);
     setCurrentIndex(0);
     setIsFlipped(false);
@@ -796,8 +790,8 @@ export default function Flashcards() {
     const remaining = getAllProblemWords(useVocabStore.getState().words);
     if (remaining.length === 0) return;
     const shuffled = shuffleArray(remaining);
-    lastSpokenWordRef.current = null;
-    lastSpokenSentenceRef.current = null;
+    lastAutoWordRef.current = null;
+    if (!isMuted) playCardWord(shuffled[0], 0);
     swipeGestureRef.current.cancel();
     swipeTouchIdRef.current = null;
     swipeHandledRef.current = false;
@@ -898,8 +892,8 @@ export default function Flashcards() {
     setSessionComplete(false);
     setSessionKnownCount(resumableSession.knownCount);
     setSessionProblemCount(resumableSession.problemCount);
-    lastSpokenWordRef.current = null;
-    lastSpokenSentenceRef.current = null;
+    lastAutoWordRef.current = null;
+    if (!isMuted) playCardWord(resumableSession.words[resumableSession.currentIndex], resumableSession.currentIndex);
     setSessionStarted(true);
   };
 
@@ -910,8 +904,8 @@ export default function Flashcards() {
     setDateRange(lastCompletedSession.dateRange);
     // Shuffle the words so the order is different each time
     const shuffled = shuffleArray(lastCompletedSession.words);
-    lastSpokenWordRef.current = null;
-    lastSpokenSentenceRef.current = null;
+    lastAutoWordRef.current = null;
+    if (!isMuted) playCardWord(shuffled[0], 0);
     setShuffledWords(shuffled);
     setCurrentIndex(0);
     setIsFlipped(false);
@@ -1706,23 +1700,41 @@ export default function Flashcards() {
   }
 
   const handleSpeakWord = () => {
-    if (currentWord) speakText(currentWord.english);
+    if (displayedWord) playSpeech(displayedWord.english);
   };
 
   const handleSpeakSentence = () => {
     const firstSentence = currentWord?.exampleSentences?.filter(Boolean)[0];
-    if (firstSentence) speakText(firstSentence);
+    if (firstSentence && !isSavingReview) playSpeech(firstSentence);
   };
 
   const toggleMute = () => {
     setIsMuted(!isMuted);
-    if (!isMuted) speechSynthesis.cancel();
+    if (isMuted && displayedWord) {
+      playCardWord(displayedWord, displayedIndex);
+    } else {
+      speech.stop();
+      setSpeechError(null);
+    }
   };
 
   return (
     <div className="space-y-6">
+      {speechError && <p role="status" className="text-sm text-amber-300">{speechError}</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!displayedWord}
+            onClick={handleSpeakWord}
+            className="p-2 rounded-lg bg-gray-800 text-gray-300 hover:bg-emerald-600 hover:text-white transition-colors"
+            aria-label="Listen to word"
+            title="Listen to word"
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+            </svg>
+          </button>
           {/* Word auto-speak: Mute/Unmute */}
           <button
             onClick={toggleMute}
@@ -1889,21 +1901,6 @@ export default function Flashcards() {
             }}
           >
             <div className="relative flex h-full w-full flex-col">
-              <button
-                type="button"
-                disabled={isSavingReview}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleSpeakWord();
-                }}
-                className="absolute bottom-3 right-3 z-10 p-2 rounded-full bg-gray-800/80 text-gray-300 hover:bg-emerald-600 hover:text-white transition-colors"
-                title="Listen to word"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-                </svg>
-              </button>
-
               <div className="flex flex-1 items-center justify-center p-5 sm:p-6">
                 <div className="text-center">
                   <p className="text-3xl sm:text-4xl font-bold text-white break-words mb-4">
@@ -1930,19 +1927,15 @@ export default function Flashcards() {
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setIsSentenceAutoSpeak((prev) => {
-                    const next = !prev;
-                    if (next) {
-                      const firstSentence = displayedWord?.exampleSentences?.filter(Boolean)[0];
-                      if (firstSentence) {
-                        lastSpokenSentenceRef.current = `${displayedWord?.id}-${displayedIndex}`;
-                        speakText(firstSentence);
-                      }
-                    } else {
-                      speechSynthesis.cancel();
-                    }
-                    return next;
-                  });
+                  const next = !isSentenceAutoSpeak;
+                  setIsSentenceAutoSpeak(next);
+                  if (next) {
+                    const sentence = displayedWord?.exampleSentences?.find(text => text?.trim());
+                    if (sentence) playSpeech(sentence);
+                  } else {
+                    speech.stop();
+                    setSpeechError(null);
+                  }
                 }}
                 className={`absolute bottom-3 right-3 z-10 p-2 rounded-full transition-colors ${
                   isSentenceAutoSpeak
