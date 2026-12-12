@@ -1723,18 +1723,6 @@ export default function Flashcards() {
       {speechError && <p role="status" className="text-sm text-amber-300">{speechError}</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={!displayedWord}
-            onClick={handleSpeakWord}
-            className="p-2 rounded-lg bg-gray-800 text-gray-300 hover:bg-emerald-600 hover:text-white transition-colors"
-            aria-label="Listen to word"
-            title="Listen to word"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-            </svg>
-          </button>
           {/* Word auto-speak: Mute/Unmute */}
           <button
             onClick={toggleMute}
@@ -1901,6 +1889,24 @@ export default function Flashcards() {
             }}
           >
             <div className="relative flex h-full w-full flex-col">
+              <button
+                type="button"
+                disabled={!displayedWord || displayedFlipped}
+                tabIndex={displayedFlipped ? -1 : undefined}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  handleSpeakWord();
+                }}
+                onTouchStart={(event) => event.stopPropagation()}
+                onTouchEnd={(event) => event.stopPropagation()}
+                className="absolute bottom-3 right-3 z-10 grid h-11 w-11 place-items-center rounded-full bg-gray-800/80 text-gray-300 hover:bg-emerald-600 hover:text-white transition-colors"
+                aria-label="Listen to word"
+                title="Listen to word"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                </svg>
+              </button>
               <div className="flex flex-1 items-center justify-center p-5 sm:p-6">
                 <div className="text-center">
                   <p className="text-3xl sm:text-4xl font-bold text-white break-words mb-4">
