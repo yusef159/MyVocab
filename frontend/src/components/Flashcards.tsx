@@ -16,6 +16,7 @@ import {
   saveFlashcardsLastCompletedSession,
   saveFlashcardsSessionSize,
   type FlashcardSessionSnapshot,
+  type FlashcardsSessionSize,
 } from '../db';
 import type { Word } from '../types';
 import { setRiskSessionCompletedToday } from './RiskWordsReminder';
@@ -127,7 +128,8 @@ export default function Flashcards() {
   const [selectedTag, setSelectedTag] = useState('');
   const taggedWords = useMemo(() => selectedTag ? words.filter(w => w.tags?.includes(selectedTag)) : words, [words, selectedTag]);
   const [dateRange, setDateRange] = useState(30);
-  const [sessionSize, setSessionSize] = useState(20);
+  const [sessionSize, setSessionSize] = useState<FlashcardsSessionSize>(20);
+  const [sessionSizeDraft, setSessionSizeDraft] = useState<string | null>(null);
   const [sessionSizeLoaded, setSessionSizeLoaded] = useState(false);
   const [problemProgressFilter, setProblemProgressFilter] = useState<ProgressFilter>('all');
   const [allWordsProgressFilter, setAllWordsProgressFilter] = useState<ProgressFilter>('all');
@@ -138,6 +140,9 @@ export default function Flashcards() {
     filterType === 'problem' ? problemProgressFilter : filterType === 'all' ? allWordsProgressFilter : undefined,
     selectedTag
   ), [words, riskWords, filterType, dateRange, problemProgressFilter, allWordsProgressFilter, selectedTag]);
+  const effectiveSessionSize = sessionSize === 'all'
+    ? eligibleWords.length
+    : Math.min(sessionSize, eligibleWords.length);
   const [activeSessionSnapshot, setActiveSessionSnapshot] = useState<FlashcardSessionSnapshot | null>(null);
 
   // Flashcard session state
@@ -307,9 +312,14 @@ export default function Flashcards() {
     getFlashcardsSessionSize()
       .then((savedSize) => {
         if (cancelled) return;
-        if (typeof savedSize === 'number' && Number.isFinite(savedSize) && savedSize >= 1) {
+        if (savedSize === 'all') {
+          setSessionSize(savedSize);
+        } else if (typeof savedSize === 'number' && Number.isFinite(savedSize) && savedSize >= 1) {
           setSessionSize(Math.floor(savedSize));
         }
+      })
+      .catch(() => {
+        // Keep the default if the saved preference is unavailable.
       })
       .finally(() => {
         if (!cancelled) setSessionSizeLoaded(true);
@@ -704,9 +714,7 @@ export default function Flashcards() {
   const startSession = () => {
     const filtered = eligibleWords;
     if (filtered.length > 0) {
-      const requested = Math.max(1, Number(sessionSize) || 20);
-      const takeCount = Math.min(requested, filtered.length);
-      const shuffled = shuffleArray(filtered).slice(0, takeCount);
+      const shuffled = shuffleArray(filtered).slice(0, effectiveSessionSize);
       lastSpokenWordRef.current = null;
       lastSpokenSentenceRef.current = null;
       setShuffledWords(shuffled);
@@ -826,14 +834,6 @@ export default function Flashcards() {
   const getDateRangeCount = () => filterCounts.date.find(d => d.days === dateRange)?.count ?? 0;
 
   const getSelectedFilterCount = () => eligibleWords.length;
-
-  // Number of words we'll actually use: default 20, clamped to 1..available
-  const getEffectiveSessionSize = () => {
-    const available = getSelectedFilterCount();
-    if (available === 0) return 0;
-    const requested = Math.max(1, Number(sessionSize) || 20);
-    return Math.min(requested, available);
-  };
 
   // Validated saved session for "Continue last session" (only when on options screen)
   const resumableSession = useMemo(() => {
@@ -1509,32 +1509,66 @@ export default function Flashcards() {
             <p role="status" className="text-gray-300 text-sm mt-2">{getSelectedFilterCount()} {getSelectedFilterCount() === 1 ? 'word matches' : 'words match'} your quiz filters.</p>
           </div>
 
-          {/* Number of words */}
-          <div className="mt-4 p-4 rounded-lg border border-gray-600 bg-gray-700/30">
-            <label className="block text-white font-medium mb-2">Number of words</label>
-            <p className="text-gray-400 text-sm mb-3">
-              Random words per session (applies to All, New, Problem, Risk, and By Date). Default 20.
-            </p>
-            <div className="flex items-center gap-3 flex-wrap">
+          <div className="mt-4 rounded-xl border border-gray-600 bg-gray-900/40 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="flashcard-session-size-input" className="font-medium text-white">Number of words</label>
               <input
+                id="flashcard-session-size-input"
                 type="number"
+                inputMode="numeric"
                 min={1}
-                value={sessionSize}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  setSessionSize(Number.isNaN(v) || v < 1 ? 20 : v);
+                max={eligibleWords.length}
+                value={sessionSizeDraft ?? effectiveSessionSize}
+                disabled={eligibleWords.length === 0}
+                onChange={(event) => {
+                  const { value, valueAsNumber } = event.currentTarget;
+                  setSessionSizeDraft(value);
+                  if (Number.isInteger(valueAsNumber) && valueAsNumber >= 1 && valueAsNumber <= eligibleWords.length) {
+                    setSessionSize(valueAsNumber);
+                  }
                 }}
-                onBlur={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  if (Number.isNaN(v) || v < 1) setSessionSize(20);
+                onBlur={(event) => {
+                  if (sessionSizeDraft === null) return;
+                  const value = event.currentTarget.valueAsNumber;
+                  if (Number.isFinite(value) && eligibleWords.length > 0) {
+                    setSessionSize(Math.min(eligibleWords.length, Math.max(1, Math.floor(value))));
+                  }
+                  setSessionSizeDraft(null);
                 }}
-                className="w-24 bg-gray-700 text-white border border-gray-600 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') event.currentTarget.blur();
+                }}
+                className="h-11 w-24 rounded-lg border border-emerald-500/50 bg-gray-900 px-3 text-right text-base font-semibold tabular-nums text-emerald-200 [color-scheme:dark] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:opacity-50"
               />
-              <span className="text-gray-400 text-sm">
-                {getSelectedFilterCount() > 0
-                  ? `Session will use ${getEffectiveSessionSize()} of ${getSelectedFilterCount()} available`
-                  : 'No words match your quiz filters'}
-              </span>
+            </div>
+            <input
+              aria-label="Session size slider"
+              type="range"
+              min={1}
+              max={Math.max(1, eligibleWords.length)}
+              value={Math.max(1, effectiveSessionSize)}
+              disabled={eligibleWords.length < 2}
+              aria-valuetext={`${effectiveSessionSize} of ${eligibleWords.length} words`}
+              onChange={(event) => setSessionSize(event.currentTarget.valueAsNumber)}
+              className="mt-1 block h-11 w-full cursor-pointer accent-emerald-400 [color-scheme:dark] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-default disabled:opacity-50"
+            />
+            <div aria-hidden="true" className="-mt-1 flex justify-between text-xs tabular-nums text-gray-400">
+              <span>{eligibleWords.length ? 1 : 0}</span>
+              <span>{eligibleWords.length}</span>
+            </div>
+            <div role="group" aria-label="Quick word counts" className="mt-4 grid grid-cols-5 gap-1.5 border-t border-gray-700 pt-4 sm:gap-2">
+              {([5, 10, 20, 40, 'all'] as const).map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  aria-pressed={size === 'all' ? sessionSize === 'all' : sessionSize === size && size <= eligibleWords.length}
+                  disabled={size === 'all' ? eligibleWords.length === 0 : size > eligibleWords.length}
+                  onClick={() => setSessionSize(size)}
+                  className="min-h-11 rounded-lg border border-gray-600 bg-gray-700/60 text-sm font-medium text-gray-200 transition-colors hover:bg-gray-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 disabled:opacity-40 aria-pressed:border-emerald-400 aria-pressed:bg-emerald-500/15 aria-pressed:text-emerald-200"
+                >
+                  {size === 'all' ? 'All' : size}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -1549,7 +1583,7 @@ export default function Flashcards() {
             }`}
           >
             {getSelectedFilterCount() > 0
-              ? `Start Session (${getEffectiveSessionSize()} ${getEffectiveSessionSize() === 1 ? 'word' : 'words'})`
+              ? `Start Session (${effectiveSessionSize} ${effectiveSessionSize === 1 ? 'word' : 'words'})`
               : 'No words match this filter'}
           </button>
         </div>
@@ -1709,12 +1743,6 @@ export default function Flashcards() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
               </svg>
             )}
-          </button>
-          <button
-            onClick={backToOptions}
-            className="px-4 py-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors"
-          >
-            Change Options
           </button>
           <div className="relative">
             <button

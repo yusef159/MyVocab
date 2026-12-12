@@ -252,11 +252,13 @@ export async function saveFlashcardsActiveSession(session: FlashcardSessionSnaps
   await setAppState('flashcards:active_session', session);
 }
 
-export async function getFlashcardsSessionSize(): Promise<number | null> {
-  return getAppState<number>('flashcards:session_size');
+export type FlashcardsSessionSize = number | 'all';
+
+export async function getFlashcardsSessionSize(): Promise<FlashcardsSessionSize | null> {
+  return getAppState<FlashcardsSessionSize>('flashcards:session_size');
 }
 
-export async function saveFlashcardsSessionSize(size: number): Promise<void> {
+export async function saveFlashcardsSessionSize(size: FlashcardsSessionSize): Promise<void> {
   await setAppState('flashcards:session_size', size);
 }
 
