@@ -1,3 +1,5 @@
+import SessionMastery from './SessionMastery';
+import type { MasteryReview } from '../lib/wordMastery';
 import TagPicker from './TagPicker';
 import { filterWords, calculateLearningPercentage, getAllProblemWords, getRemainingSessionProblems, type FilterType, type ProgressFilter } from '../lib/flashcardFilters';
 import { createReviewSubmission } from '../lib/reviewSubmission';
@@ -191,7 +193,9 @@ export default function Flashcards() {
   const [isExplainingEnglish, setIsExplainingEnglish] = useState(false);
   const [selectedExplainIndex, setSelectedExplainIndex] = useState<number | null>(null);
 
+  const masteryReviews = useRef<MasteryReview[]>([]);
   const persistActiveSession = useCallback((session: FlashcardSessionSnapshot | null) => {
+    if (session?.currentIndex === 0) masteryReviews.current = [];
     setActiveSessionSnapshot(session);
     void saveFlashcardsActiveSession(session).catch(() => {
       // ignore network issues
@@ -510,6 +514,7 @@ export default function Flashcards() {
         persistActiveSession({
           wordIds: shuffledWords.map(w => w.id),
           currentIndex: nextIndex,
+          masteryReviews: masteryReviews.current,
           filterType,
           dateRange,
           savedAt: new Date().toISOString(),
@@ -561,6 +566,10 @@ export default function Flashcards() {
           const problemCount = sessionProblemCount + (savedResult === 'problem' ? 1 : 0);
           setSessionKnownCount(knownCount);
           setSessionProblemCount(problemCount);
+          const updated = useVocabStore.getState().words.find(word => word.id === currentWord.id);
+          if (updated) {
+            masteryReviews.current = [...masteryReviews.current, { before: currentWord.interval, after: updated.interval }];
+          }
           moveToNext({ knownCount, problemCount });
         });
       if (!saved) {
@@ -882,6 +891,7 @@ export default function Flashcards() {
 
   const continueLastSession = () => {
     if (!resumableSession) return;
+    masteryReviews.current = activeSessionSnapshot?.masteryReviews ?? [];
     setShuffledWords(resumableSession.words);
     setCurrentIndex(resumableSession.currentIndex);
     setIsFlipped(false);
@@ -1555,11 +1565,13 @@ export default function Flashcards() {
     return (
       <div className="space-y-6">
         <div className="bg-gray-800 rounded-xl p-5 sm:p-8 border border-gray-700 text-center">
-          <div className="text-6xl mb-4">🎉</div>
+          <div aria-hidden="true" className="session-celebration text-6xl mb-4">🎉</div>
           <p className="text-2xl font-bold text-white mb-2">Session Complete!</p>
           <p className="text-gray-400 mb-6">
             You've reviewed all {total}.
           </p>
+
+          <SessionMastery reviews={masteryReviews.current} total={total} />
 
           {/* Summary: counts + percentages */}
           {(() => {

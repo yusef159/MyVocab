@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -10,7 +10,12 @@ import {
 } from 'recharts';
 import { getNewWordsLearned, type DailyReviewCount } from '../db';
 
-const PERIODS = ['Week', 'Month', 'Year'] as const;
+import type { Word } from '../types';
+import { countWordAdditions } from '../lib/wordAdditions';
+
+import { allTimeProgress } from '../lib/allTimeProgress';
+
+const PERIODS = ['Week', 'Month', 'Year', 'All time'] as const;
 type Period = typeof PERIODS[number];
 
 const DAY_MS = 86_400_000;
@@ -30,6 +35,7 @@ function dateKey(timestamp: number): string {
 }
 
 function getLearningSummary(activity: DailyReviewCount[], period: Period, today: string) {
+  if (period === 'All time') return allTimeProgress(activity, today);
   const current = new Date(today);
   const year = current.getUTCFullYear();
   const month = current.getUTCMonth();
@@ -94,14 +100,12 @@ function getLearningSummary(activity: DailyReviewCount[], period: Period, today:
 }
 
 export default function VocabularyProgress({ today }: { today: string }) {
-  const [period, setPeriod] = useState<Period>('Week');
   const [result, setResult] = useState<{ date: string; counts: DailyReviewCount[] | 'error' }>();
 
   useEffect(() => {
     const controller = new AbortController();
-    // Fetch enough history to compare every period without refetching when switching views.
-    const previousYear = new Date(today).getUTCFullYear() - 1;
-    getNewWordsLearned(`${previousYear}-01-01`, today, controller.signal)
+    // The API requires a lower bound even for full history.
+    getNewWordsLearned('0001-01-01', today, controller.signal)
       .then((counts) => {
         if (!controller.signal.aborted) setResult({ date: today, counts });
       })
@@ -112,6 +116,22 @@ export default function VocabularyProgress({ today }: { today: string }) {
   }, [today]);
 
   const counts = result?.date === today ? result.counts : undefined;
+  return <ProgressChart today={today} counts={counts} metric="learned" />;
+}
+
+export function WordsAdded({ today, words }: { today: string; words: Word[] }) {
+  const counts = useMemo(() => countWordAdditions(words), [words]);
+  return <ProgressChart today={today} counts={counts} metric="added" />;
+}
+
+function ProgressChart({ today, counts, metric }: {
+  today: string;
+  counts: DailyReviewCount[] | 'error' | undefined;
+  metric: 'learned' | 'added';
+}) {
+  const [period, setPeriod] = useState<Period>('Week');
+  const title = `New words ${metric}`;
+  const titleId = `new-words-${metric}-title`;
   const summary = getLearningSummary(Array.isArray(counts) ? counts : [], period, today);
   const { percentChange } = summary;
   const trendColor = percentChange === null || percentChange === 0
@@ -119,19 +139,19 @@ export default function VocabularyProgress({ today }: { today: string }) {
     : percentChange > 0 ? 'text-emerald-400' : 'text-red-400';
 
   return (
-    <section aria-labelledby="new-words-learned-title" className="min-w-0 rounded-xl border border-gray-700 bg-gray-800 p-4 sm:p-6">
+    <section aria-labelledby={titleId} className="min-w-0 rounded-xl border border-gray-700 bg-gray-800 p-4 sm:p-6">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 id="new-words-learned-title" className="text-lg font-semibold text-white">New words learned</h3>
+        <h3 id={titleId} className="text-lg font-semibold text-white">{title}</h3>
         <p className="text-sm text-gray-400">{summary.periodLabel}</p>
       </div>
-      <div role="group" aria-label="New words learned period" className="mt-4 flex gap-2">
+      <div role="group" aria-label={`${title} period`} className="mt-4 flex flex-wrap gap-1 sm:gap-2">
         {PERIODS.map((option) => (
           <button
             key={option}
             type="button"
             aria-pressed={period === option}
             onClick={() => setPeriod(option)}
-            className={`rounded-full px-3 py-1.5 text-sm font-semibold sm:px-4 ${
+            className={`rounded-full px-2 py-1.5 text-sm font-semibold sm:px-4 ${
               period === option ? 'bg-gray-900 text-white' : 'text-gray-400 hover:bg-gray-700 hover:text-gray-100'
             }`}
           >
@@ -144,19 +164,21 @@ export default function VocabularyProgress({ today }: { today: string }) {
         <>
           <dl className="mt-5 flex justify-between gap-4" aria-live="polite">
             <div className="flex flex-col-reverse">
-              <dt className="mt-1 text-sm text-gray-400">New words learned</dt>
+              <dt className="mt-1 text-sm text-gray-400">{metric === 'added' ? 'Words added' : title}</dt>
               <dd className="text-3xl font-semibold tabular-nums text-gray-100">{countFormat.format(summary.total)}</dd>
             </div>
-            <div className="flex flex-col-reverse text-right">
-              <dt className="mt-1 text-sm text-gray-400">
-                {percentChange === null ? 'No activity in previous period' : 'vs. previous period'}
-              </dt>
-              <dd className={`text-2xl font-semibold tabular-nums ${trendColor}`}>
-                {percentChange === null
-                  ? '—'
-                  : `${percentChange > 0 ? '↑ ' : percentChange < 0 ? '↓ ' : ''}${percentFormat.format(Math.abs(percentChange))}`}
-              </dd>
-            </div>
+            {period !== 'All time' && (
+              <div className="flex flex-col-reverse text-right">
+                <dt className="mt-1 text-sm text-gray-400">
+                  {percentChange === null ? 'No activity in previous period' : 'vs. previous period'}
+                </dt>
+                <dd className={`text-2xl font-semibold tabular-nums ${trendColor}`}>
+                  {percentChange === null
+                    ? '—'
+                    : `${percentChange > 0 ? '↑ ' : percentChange < 0 ? '↓ ' : ''}${percentFormat.format(Math.abs(percentChange))}`}
+                </dd>
+              </div>
+            )}
           </dl>
 
           <div className="mt-6 h-52 min-w-0 sm:h-72">
@@ -169,7 +191,7 @@ export default function VocabularyProgress({ today }: { today: string }) {
                   tickLine={false}
                   axisLine={false}
                   tickMargin={8}
-                  interval={0}
+                  interval={period === 'Year' || period === 'All time' ? 'preserveStartEnd' : 0}
                 />
                 <YAxis
                   allowDecimals={false}
@@ -189,8 +211,8 @@ export default function VocabularyProgress({ today }: { today: string }) {
                 />
                 <Bar
                   dataKey="count"
-                  name="New words learned"
-                  fill="#6863f2"
+                  name={title}
+                  fill={metric === 'added' ? '#38bdf8' : '#6863f2'}
                   radius={5}
                   maxBarSize={112}
                   isAnimationActive={false}

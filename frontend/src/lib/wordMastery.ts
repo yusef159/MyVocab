@@ -20,3 +20,24 @@ export function summarizeWordMastery(words: Pick<Word, 'interval'>[]) {
     return { ...level, count, percent: words.length ? count / words.length * 100 : 0 };
   });
 }
+
+export type MasteryReview = { before: number; after: number };
+
+export function summarizeSessionMastery(reviews: MasteryReview[]) {
+  const levels = MASTERY_LEVELS.map(level => ({ ...level, count: 0, gained: 0, lost: 0 }));
+  let advanced = 0;
+  let dropped = 0;
+  for (const review of reviews) {
+    const before = levels[MASTERY_LEVELS.indexOf(getMasteryLevel(review.before))];
+    const after = levels[MASTERY_LEVELS.indexOf(getMasteryLevel(review.after))];
+    after.count++;
+    if (after.min > before.min) {
+      after.gained++;
+      advanced++;
+    } else if (after.min < before.min) {
+      before.lost++;
+      dropped++;
+    }
+  }
+  return { levels, advanced, dropped, unchanged: reviews.length - advanced - dropped };
+}

@@ -103,3 +103,35 @@ body {
 *::-webkit-scrollbar-corner {
   background: #1f2937;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .session-celebration {
+    animation: celebrate-session 650ms ease-out;
+  }
+}
+
+@keyframes celebrate-session {
+  0% { transform: scale(.55) rotate(-20deg); opacity: 0; }
+  55% { transform: scale(1.18) rotate(8deg); opacity: 1; }
+  80% { transform: scale(.96) rotate(-3deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mastery-ring {
+    animation: draw-mastery-ring 600ms ease-out backwards;
+  }
+  .mastery-change {
+    animation: reveal-mastery-change 420ms cubic-bezier(.2,.9,.35,1.4) backwards;
+  }
+}
+
+@keyframes draw-mastery-ring {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes reveal-mastery-change {
+  from { opacity: 0; transform: scale(.6); }
+  to { opacity: 1; transform: scale(1); }
+}

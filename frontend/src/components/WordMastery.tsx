@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Word } from '../types';
 import { getMasteryLevel, summarizeWordMastery, type MasteryLevel } from '../lib/wordMastery';
 
-const COLORS = {
+export const COLORS = {
   new: { bar: 'bg-slate-400', text: 'text-slate-300', selected: 'border-slate-400 bg-slate-400/10' },
   learning: { bar: 'bg-sky-400', text: 'text-sky-300', selected: 'border-sky-400 bg-sky-400/10' },
   familiar: { bar: 'bg-violet-400', text: 'text-violet-300', selected: 'border-violet-400 bg-violet-400/10' },

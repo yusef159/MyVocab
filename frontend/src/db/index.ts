@@ -1,3 +1,4 @@
+import type { MasteryReview } from "../lib/wordMastery";
 import axios from 'axios';
 import Dexie from 'dexie';
 import type {
@@ -20,6 +21,7 @@ export interface DailyReviewCount {
 export type FlashcardSessionFilterType = 'all' | 'new' | 'problem' | 'risk' | 'date';
 
 export interface FlashcardSessionSnapshot {
+  masteryReviews?: MasteryReview[];
   wordIds: string[];
   currentIndex: number;
   filterType: FlashcardSessionFilterType;

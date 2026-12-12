@@ -13,7 +13,7 @@ import { useViewportAnimation } from '../hooks/useViewportAnimation';
 import { useVocabStore } from '../stores/vocabStore';
 import AnimatedNumber from './AnimatedNumber';
 import QuickQuizzes from './QuickQuizzes';
-import VocabularyProgress from './VocabularyProgress';
+import VocabularyProgress, { WordsAdded } from './VocabularyProgress';
 import WordMastery from './WordMastery';
 
 type ReviewRangeKey =
@@ -397,6 +397,7 @@ export default function Dashboard() {
       </div>
 
       <VocabularyProgress today={today} />
+      <WordsAdded today={today} words={words} />
     </div>
   );
 }
