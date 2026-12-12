@@ -16,3 +16,12 @@ test('empty and invalid records produce no additions', () => {
   assert.deepEqual(countWordAdditions([]), []);
   assert.deepEqual(countWordAdditions([{ createdAt: new Date(NaN) }]), []);
 });
+
+test('Home handles JSON timestamps and skips missing or invalid dates', () => {
+  const words = JSON.parse(JSON.stringify([
+    { createdAt: new Date('2026-12-12T00:00:00Z') },
+    { createdAt: '2026-12-11T23:30:00-02:00' },
+    { createdAt: null }, {}, { createdAt: 'invalid' },
+  ]));
+  assert.deepEqual(countWordAdditions(words), [{ date: '2026-12-12', count: 2 }]);
+});
