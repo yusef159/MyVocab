@@ -135,3 +135,25 @@ body {
   from { opacity: 0; transform: scale(.6); }
   to { opacity: 1; transform: scale(1); }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .dashboard-chart-reveal {
+    animation: dashboard-chart-enter 260ms ease-out;
+  }
+
+  .dashboard-chart-reveal .recharts-bar-rectangle {
+    transform-box: fill-box;
+    transform-origin: center bottom;
+    animation: dashboard-bar-rise 500ms cubic-bezier(.2, .75, .25, 1);
+  }
+}
+
+@keyframes dashboard-chart-enter {
+  from { opacity: .3; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes dashboard-bar-rise {
+  from { transform: scaleY(.05); }
+  to { transform: scaleY(1); }
+}

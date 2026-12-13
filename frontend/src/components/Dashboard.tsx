@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import {
   BarChart,
   Bar,
@@ -6,9 +6,9 @@ import {
   YAxis,
   Tooltip,
   ResponsiveContainer,
-  Cell,
 } from 'recharts';
-import { getRiskWords } from '../db';
+import { getEarliestReviewDate, getReviewCountsByDateRange, getRiskWords, type DailyReviewCount } from '../db';
+import { useDashboardSelection } from '../hooks/useDashboardSelection';
 import { useViewportAnimation } from '../hooks/useViewportAnimation';
 import { useVocabStore } from '../stores/vocabStore';
 import AnimatedNumber from './AnimatedNumber';
@@ -163,13 +163,17 @@ export default function Dashboard() {
     loadStats,
     loadStreak,
     loadStreakDailyGoal,
-    reviewCounts,
-    loadReviewCounts,
-    getEarliestReviewDate,
   } = useVocabStore();
   const [riskCount, setRiskCount] = useState(0);
 
-  const [reviewRange, setReviewRange] = useState<ReviewRangeKey>('lastMonth');
+  const [reviewRange, setReviewRange] = useDashboardSelection(
+    'reviewRange', REVIEW_RANGE_OPTIONS.map(option => option.key), 'lastMonth',
+  );
+  const [reviewResult, setReviewResult] = useState<{
+    range: ReviewRangeKey;
+    day: string;
+    counts: DailyReviewCount[] | 'error';
+  }>();
   const [today, setToday] = useState(() => toDateStr(new Date()));
   const streakAnimation = useViewportAnimation();
 
@@ -203,24 +207,27 @@ export default function Dashboard() {
       .catch(() => setRiskCount(0));
   }, [loadWords, loadStats, loadStreak, loadStreakDailyGoal]);
 
-  const loadReviewData = useCallback(async () => {
-    if (reviewRange === 'allTime') {
-      const earliest = await getEarliestReviewDate();
-      const today = toDateStr(new Date());
-      if (earliest) {
-        await loadReviewCounts(earliest, today);
-      } else {
-        await loadReviewCounts(today, today);
-      }
-    } else {
-      const range = getRangeDates(reviewRange);
-      if (range) await loadReviewCounts(range.start, range.end);
-    }
-  }, [reviewRange, loadReviewCounts, getEarliestReviewDate]);
-
   useEffect(() => {
-    loadReviewData();
-  }, [loadReviewData]);
+    const controller = new AbortController();
+    async function loadReviewData() {
+      try {
+        const range = getRangeDates(reviewRange) ?? {
+          start: await getEarliestReviewDate(controller.signal) ?? today,
+          end: today,
+        };
+        const counts = await getReviewCountsByDateRange(range.start, range.end, controller.signal);
+        if (!controller.signal.aborted) setReviewResult({ range: reviewRange, day: today, counts });
+      } catch {
+        if (!controller.signal.aborted) setReviewResult({ range: reviewRange, day: today, counts: 'error' });
+      }
+    }
+    void loadReviewData();
+    return () => controller.abort();
+  }, [reviewRange, today]);
+
+  const reviewCounts = reviewResult?.range === reviewRange && reviewResult.day === today
+    ? reviewResult.counts
+    : undefined;
 
   return (
     <div className="space-y-8">
@@ -300,7 +307,7 @@ export default function Dashboard() {
           <h3 className="text-lg font-semibold text-white mb-4">Learning Progress</h3>
           <div className="h-4 bg-gray-700 rounded-full overflow-hidden flex">
             {PROGRESS_SEGMENTS.map(({ key, color }) => (
-              <div key={key} className={`${color} h-full`} style={{ width: `${(stats[key] / stats.total) * 100}%` }} />
+              <div key={key} className={`${color} h-full motion-safe:transition-[width] motion-safe:duration-500`} style={{ width: `${(stats[key] / stats.total) * 100}%` }} />
             ))}
           </div>
           <div className="flex flex-col sm:flex-row sm:justify-between gap-2 mt-2 text-sm text-gray-400">
@@ -340,7 +347,7 @@ export default function Dashboard() {
               type="button"
               aria-pressed={reviewRange === key}
               onClick={() => setReviewRange(key)}
-              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium ${
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium motion-safe:transition-colors ${
                 reviewRange === key
                   ? 'bg-emerald-600 text-white'
                   : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
@@ -351,14 +358,14 @@ export default function Dashboard() {
           ))}
         </div>
         <div className="h-64 min-h-[200px]">
-          {reviewCounts.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-gray-500">
-              No review data for this period.
+          {!Array.isArray(reviewCounts) || !reviewCounts.length ? (
+            <div role="status" className="h-full flex items-center justify-center text-gray-400">
+              {reviewCounts === 'error' ? 'Could not load review activity.'
+                : reviewCounts ? 'No review data for this period.' : 'Loading review activity…'}
             </div>
           ) : (
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer key={reviewRange} className="dashboard-chart-reveal" width="100%" height="100%">
               <BarChart
-                key={reviewRange}
                 data={reviewCounts.map(({ date, count }) => ({
                   date,
                   count,
@@ -385,11 +392,7 @@ export default function Dashboard() {
                   fill="#10b981"
                   radius={[4, 4, 0, 0]}
                   isAnimationActive={false}
-                >
-                  {reviewCounts.map((_, index) => (
-                    <Cell key={index} fill="#10b981" />
-                  ))}
-                </Bar>
+                />
               </BarChart>
             </ResponsiveContainer>
           )}

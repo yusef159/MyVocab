@@ -199,16 +199,18 @@ export async function updateStreak(): Promise<StreakData> {
 
 export async function getReviewCountsByDateRange(
   startDate: string,
-  endDate: string
+  endDate: string,
+  signal?: AbortSignal,
 ): Promise<{ date: string; count: number }[]> {
   const res = await axios.get<{ counts: { date: string; count: number }[] }>(`${API_URL}/api/data/reviews/counts`, {
     params: { startDate, endDate },
+    signal,
   });
   return res.data.counts;
 }
 
-export async function getEarliestReviewDate(): Promise<string | null> {
-  const res = await axios.get<{ date: string | null }>(`${API_URL}/api/data/reviews/earliest`);
+export async function getEarliestReviewDate(signal?: AbortSignal): Promise<string | null> {
+  const res = await axios.get<{ date: string | null }>(`${API_URL}/api/data/reviews/earliest`, { signal });
   return res.data.date;
 }
 

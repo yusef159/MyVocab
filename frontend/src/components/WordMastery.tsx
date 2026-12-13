@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Word } from '../types';
-import { getMasteryLevel, summarizeWordMastery, type MasteryLevel } from '../lib/wordMastery';
+import { useDashboardSelection } from '../hooks/useDashboardSelection';
+import { MASTERY_LEVELS, getMasteryLevel, summarizeWordMastery } from '../lib/wordMastery';
 
 export const COLORS = {
   new: { bar: 'bg-slate-400', text: 'text-slate-300', selected: 'border-slate-400 bg-slate-400/10' },
@@ -10,6 +11,7 @@ export const COLORS = {
   mastered: { bar: 'bg-emerald-400', text: 'text-emerald-300', selected: 'border-emerald-400 bg-emerald-400/10' },
 };
 const PAGE_SIZE = 8;
+const MASTERY_FILTERS = ['all', ...MASTERY_LEVELS.map(level => level.id)] as const;
 const WORDS_EXPANDED_KEY = 'myvocab.dashboard.masteryWordsExpanded';
 
 function MasteryLevelButton({ level, selected, onSelect }: {
@@ -19,7 +21,7 @@ function MasteryLevelButton({ level, selected, onSelect }: {
 }) {
   const colors = COLORS[level.id];
   return (
-    <button type="button" aria-pressed={selected} onClick={onSelect} className={`rounded-xl border p-3 sm:p-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 ${selected ? colors.selected : 'border-gray-700 bg-gray-800/60 hover:border-gray-500'}`}>
+    <button type="button" aria-pressed={selected} onClick={onSelect} className={`rounded-xl border p-3 sm:p-4 text-left motion-safe:transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 ${selected ? colors.selected : 'border-gray-700 bg-gray-800/60 hover:border-gray-500'}`}>
       <div className={`flex items-center gap-2 text-sm font-medium ${colors.text}`}><span className={`h-2 w-2 rounded-full ${colors.bar}`} aria-hidden="true" />{level.label}</div>
       <p className="text-2xl font-bold tabular-nums text-white mt-2">
         {level.count}
@@ -31,7 +33,7 @@ function MasteryLevelButton({ level, selected, onSelect }: {
 }
 
 export default function WordMastery({ words }: { words: Word[] }) {
-  const [selected, setSelected] = useState<MasteryLevel['id'] | 'all'>('all');
+  const [selected, setSelected] = useDashboardSelection('masteryLevel', MASTERY_FILTERS, 'all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [wordsExpanded, setWordsExpanded] = useState(() => {
@@ -80,7 +82,7 @@ export default function WordMastery({ words }: { words: Word[] }) {
       </div>
 
       <div className="flex h-3 overflow-hidden rounded-full bg-gray-700" aria-label="Word mastery distribution">
-        {levels.map(level => <div key={level.id} className={COLORS[level.id].bar} style={{ width: `${level.percent}%` }} title={`${level.label}: ${level.count} words`} />)}
+        {levels.map(level => <div key={level.id} className={`${COLORS[level.id].bar} motion-safe:transition-[width] motion-safe:duration-500`} style={{ width: `${level.percent}%` }} title={`${level.label}: ${level.count} words`} />)}
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
@@ -112,7 +114,7 @@ export default function WordMastery({ words }: { words: Word[] }) {
           <div className="flex justify-end">
             <input type="search" aria-label="Search mastery words" placeholder="Find a word…" value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} className="w-full sm:w-48 rounded-lg border border-gray-600 bg-gray-900/60 px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:border-emerald-400 focus:outline-none" />
           </div>
-          {visible.length ? <div className="grid sm:grid-cols-2 gap-2">
+          {visible.length ? <div key={selected} className="dashboard-chart-reveal grid sm:grid-cols-2 gap-2">
             {visible.map(word => {
               const level = getMasteryLevel(word.interval);
               return (

@@ -8,6 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useDashboardSelection } from '../hooks/useDashboardSelection';
 import { getNewWordsLearned, type DailyReviewCount } from '../db';
 
 import type { Word } from '../types';
@@ -129,7 +130,7 @@ function ProgressChart({ today, counts, metric }: {
   counts: DailyReviewCount[] | 'error' | undefined;
   metric: 'learned' | 'added';
 }) {
-  const [period, setPeriod] = useState<Period>('Week');
+  const [period, setPeriod] = useDashboardSelection(`words-${metric}-period`, PERIODS, 'Week');
   const title = `New words ${metric}`;
   const titleId = `new-words-${metric}-title`;
   const summary = getLearningSummary(Array.isArray(counts) ? counts : [], period, today);
@@ -151,7 +152,7 @@ function ProgressChart({ today, counts, metric }: {
             type="button"
             aria-pressed={period === option}
             onClick={() => setPeriod(option)}
-            className={`rounded-full px-2 py-1.5 text-sm font-semibold sm:px-4 ${
+            className={`rounded-full px-2 py-1.5 text-sm font-semibold sm:px-4 motion-safe:transition-colors ${
               period === option ? 'bg-gray-900 text-white' : 'text-gray-400 hover:bg-gray-700 hover:text-gray-100'
             }`}
           >
@@ -182,7 +183,7 @@ function ProgressChart({ today, counts, metric }: {
           </dl>
 
           <div className="mt-6 h-52 min-w-0 sm:h-72">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer key={period} className="dashboard-chart-reveal" width="100%" height="100%">
               <BarChart data={summary.points} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
                 <CartesianGrid stroke="#4b5563" vertical={false} />
                 <XAxis
