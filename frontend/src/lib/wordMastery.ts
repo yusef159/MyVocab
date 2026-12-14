@@ -23,14 +23,13 @@ export function summarizeWordMastery(words: Pick<Word, 'interval'>[]) {
 
 export type MasteryReview = { before: number; after: number };
 
-export function summarizeSessionMastery(reviews: MasteryReview[]) {
-  const levels = MASTERY_LEVELS.map(level => ({ ...level, count: 0, gained: 0, lost: 0 }));
+export function summarizeSessionMastery(reviews: MasteryReview[], words: Pick<Word, 'interval'>[]) {
+  const levels = summarizeWordMastery(words).map(level => ({ ...level, gained: 0, lost: 0 }));
   let advanced = 0;
   let dropped = 0;
   for (const review of reviews) {
     const before = levels[MASTERY_LEVELS.indexOf(getMasteryLevel(review.before))];
     const after = levels[MASTERY_LEVELS.indexOf(getMasteryLevel(review.after))];
-    after.count++;
     if (after.min > before.min) {
       after.gained++;
       advanced++;

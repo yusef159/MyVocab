@@ -35,23 +35,24 @@ test('an empty vocabulary produces zero counts and valid percentages', () => {
   }
 });
 
-test('session gains count only promotions into the final level', () => {
+test('session summary shows vocabulary totals and counts only session promotions', () => {
+  const words = [0, 0, 1, 3, 5, 5, 6, 8, 9, 12, 15].map(interval => ({ interval }));
   const summary = summarizeSessionMastery([
     { before: 0, after: 0 }, { before: 0, after: 1 },
     { before: 2, after: 3 }, { before: 3, after: 5 },
     { before: 5, after: 6 }, { before: 6, after: 12 },
     { before: 10, after: 5 },
-  ]);
+  ], words);
   assert.deepEqual([summary.advanced, summary.unchanged, summary.dropped], [4, 2, 1]);
   assert.deepEqual(summary.levels.map((level: { count: number; gained: number }) =>
-    [level.count, level.gained]), [[1, 0], [1, 1], [3, 1], [1, 1], [1, 1]]);
+    [level.count, level.gained]), [[2, 0], [1, 1], [3, 1], [3, 1], [2, 1]]);
 });
 
 test('gains and losses at the same level remain visible separately', () => {
   const { levels } = summarizeSessionMastery([
     { before: 3, after: 6 }, { before: 6, after: 3 },
     { before: 10, after: 2 }, { before: 6, after: 12 },
-  ]);
+  ], []);
   assert.deepEqual(levels.map(({ gained, lost }: { gained: number; lost: number }) =>
     [gained, lost]), [[0, 0], [0, 0], [0, 0], [1, 1], [1, 1]]);
 });

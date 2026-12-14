@@ -1599,7 +1599,7 @@ export default function Flashcards() {
             You've reviewed all {total}.
           </p>
 
-          <SessionMastery reviews={masteryReviews.current} total={total} />
+          <SessionMastery reviews={masteryReviews.current} total={total} words={words} />
 
           {/* Summary: counts + percentages */}
           {(() => {
