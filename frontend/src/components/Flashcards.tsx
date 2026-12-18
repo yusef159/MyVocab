@@ -4,6 +4,7 @@ import TagPicker from './TagPicker';
 import { filterWords, calculateLearningPercentage, getAllProblemWords, getRemainingSessionProblems, type FilterType, type ProgressFilter } from '../lib/flashcardFilters';
 import { createReviewSubmission } from '../lib/reviewSubmission';
 import { createFlashcardSwipe } from '../lib/flashcardSwipe';
+import { selectRiskReviewWords } from '../lib/riskReview';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useVocabStore } from '../stores/vocabStore';
@@ -18,7 +19,7 @@ import {
   type FlashcardSessionSnapshot,
   type FlashcardsSessionSize,
 } from '../db';
-import type { Word } from '../types';
+import type { RiskWord, Word } from '../types';
 import { setRiskSessionCompletedToday } from './RiskWordsReminder';
 import TestSession from './TestSession';
 import { createFlashcardSpeech } from '../lib/flashcardSpeech';
@@ -123,7 +124,7 @@ export default function Flashcards() {
   const [sessionSizeLoaded, setSessionSizeLoaded] = useState(false);
   const [problemProgressFilter, setProblemProgressFilter] = useState<ProgressFilter>('all');
   const [allWordsProgressFilter, setAllWordsProgressFilter] = useState<ProgressFilter>('all');
-  const [riskWords, setRiskWords] = useState<Word[]>([]);
+  const [riskWords, setRiskWords] = useState<RiskWord[]>([]);
   const taggedRiskWords = useMemo(() => selectedTag ? riskWords.filter(w => w.tags?.includes(selectedTag)) : riskWords, [riskWords, selectedTag]);
   const eligibleWords = useMemo(() => filterWords(
     words, riskWords, filterType, dateRange,
@@ -709,7 +710,9 @@ export default function Flashcards() {
   const startSession = () => {
     const filtered = eligibleWords;
     if (filtered.length > 0) {
-      const shuffled = shuffleArray(filtered).slice(0, effectiveSessionSize);
+      const shuffled = filterType === 'risk'
+        ? shuffleArray(selectRiskReviewWords(taggedRiskWords, effectiveSessionSize))
+        : shuffleArray(filtered).slice(0, effectiveSessionSize);
       lastAutoWordRef.current = null;
       if (!isMuted) playCardWord(shuffled[0], 0);
       setShuffledWords(shuffled);

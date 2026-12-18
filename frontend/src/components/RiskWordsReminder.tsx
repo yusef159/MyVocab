@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getRiskSessionCompletedDate, getRiskWords, saveRiskSessionCompletedDate } from '../db';
+import { selectRiskReviewWords } from '../lib/riskReview';
 import type { RiskWord } from '../types';
 
 const MIN_SESSION = 3;
@@ -59,17 +60,17 @@ export default function RiskWordsReminder() {
     };
   }, []);
 
-  const sessionCount = Math.min(MAX_SESSION, Math.max(MIN_SESSION, riskWords.length));
-  const sessionWordIds = riskWords.slice(0, sessionCount).map((w) => w.id);
-
-  const handleReviewNow = () => {
-    navigate('/flashcards', { state: { riskWordIds: sessionWordIds } });
-  };
-
   if (loading || riskWords.length < MIN_SESSION || dismissed || completedToday)
     return null;
 
-  const toShow = riskWords.slice(0, DISPLAY_COUNT);
+  const sessionWords = selectRiskReviewWords(riskWords, MAX_SESSION);
+  const sessionCount = sessionWords.length;
+
+  const handleReviewNow = () => {
+    navigate('/flashcards', { state: { riskWordIds: sessionWords.map(word => word.id) } });
+  };
+
+  const toShow = sessionWords.slice(0, DISPLAY_COUNT);
   const message =
     sessionCount === 1
       ? "I noticed one word you haven't seen in a while. Want a quick refresh?"

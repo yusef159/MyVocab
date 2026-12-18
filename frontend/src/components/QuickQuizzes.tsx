@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getRiskWords } from '../db';
 import { useVocabStore } from '../stores/vocabStore';
-import type { Word } from '../types';
+import type { RiskWord } from '../types';
 import { selectQuickQuizWords } from '../lib/quickQuiz';
 
 export default function QuickQuizzes() {
   const { words, streakDailyGoal } = useVocabStore();
   const navigate = useNavigate();
-  const [riskWords, setRiskWords] = useState<Word[]>([]);
+  const [riskWords, setRiskWords] = useState<RiskWord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   useEffect(() => {
