@@ -11,12 +11,10 @@
     "test": "node --import tsx --import ./src/testSetup.ts --test src/**/*.test.ts"
   },
   "dependencies": {
-    "@types/multer": "^2.1.0",
     "better-sqlite3": "^12.9.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.21.0",
-    "multer": "^2.1.1",
     "openai": "^4.73.0",
     "zod": "^3.23.8"
   },

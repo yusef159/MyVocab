@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useVocabStore } from '../stores/vocabStore';
-import type { ReadingArticle, ReadingArticleLength, ReadingFluencyEvaluation, Word } from '../types';
-import { ReadingFluencyArticleBody } from './ReadingFluencyArticleBody';
+import type { Word } from '../types';
 
 // Web Speech API types (not in all TS lib.dom versions)
 interface SpeechRecognitionResultList {
@@ -60,8 +59,7 @@ interface TestSessionProps {
     | 'synonymMatch'
     | 'typeWhatYouHear'
     | 'meaningToWordMC'
-    | 'meaningTyping'
-    | 'readingFluency';
+    | 'meaningTyping';
 }
 
 function shuffle<T>(arr: T[]): T[] {
@@ -77,8 +75,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
   const {
     analyzeSentence,
     generateScenarios,
-    generateReadingArticleFromWords,
-    evaluateReadingFluency,
     words: allWordsFromStore,
   } = useVocabStore();
 
@@ -105,8 +101,7 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
     | 'synonymMatch'
     | 'typeWhatYouHear'
     | 'meaningToWordMC'
-    | 'meaningTyping'
-    | 'readingFluency';
+    | 'meaningTyping';
   const [activeTestType, setActiveTestType] = useState<ActiveTestType>(initialTestType || null);
   const [answerFeedback, setAnswerFeedback] = useState<'correct' | 'wrong' | null>(null);
   const [mcIndex, setMcIndex] = useState(0);
@@ -125,21 +120,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
   const [mtwTypingScore, setMtwTypingScore] = useState(0);
   const [mtwTypingInput, setMtwTypingInput] = useState('');
   const mtwTypingInputRef = useRef<HTMLInputElement>(null);
-  const [readingArticle, setReadingArticle] = useState<ReadingArticle | null>(null);
-  const [readingExpectedWords, setReadingExpectedWords] = useState<string[]>([]);
-  const [readingEvaluation, setReadingEvaluation] = useState<ReadingFluencyEvaluation | null>(null);
-  const [readingLength, setReadingLength] = useState<ReadingArticleLength>('medium');
-  const [isGeneratingReadingArticle, setIsGeneratingReadingArticle] = useState(false);
-  const [isRecordingReading, setIsRecordingReading] = useState(false);
-  const [isEvaluatingReading, setIsEvaluatingReading] = useState(false);
-  const [readingAudioBlob, setReadingAudioBlob] = useState<Blob | null>(null);
-  const [readingAudioUrl, setReadingAudioUrl] = useState<string | null>(null);
-  const [readingAudioSeconds, setReadingAudioSeconds] = useState<number | null>(null);
-  const [readingError, setReadingError] = useState<string | null>(null);
-  const readingMediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const readingMediaStreamRef = useRef<MediaStream | null>(null);
-  const readingChunksRef = useRef<Blob[]>([]);
-  const readingRecordingStartRef = useRef<number | null>(null);
 
   // When user leaves the test (Back), clear any saved state so next time they start from the beginning
   const handleBack = useCallback(() => {
@@ -163,28 +143,7 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
     setMtwTypingIndex(0);
     setMtwTypingScore(0);
     setMtwTypingInput('');
-    if (readingMediaRecorderRef.current && readingMediaRecorderRef.current.state !== 'inactive') {
-      readingMediaRecorderRef.current.stop();
-    }
-    if (readingMediaStreamRef.current) {
-      readingMediaStreamRef.current.getTracks().forEach((track) => track.stop());
-      readingMediaStreamRef.current = null;
-    }
-    if (readingAudioUrl) {
-      URL.revokeObjectURL(readingAudioUrl);
-    }
-    setReadingArticle(null);
-    setReadingExpectedWords([]);
-    setReadingEvaluation(null);
-    setReadingLength('medium');
-    setIsGeneratingReadingArticle(false);
-    setIsRecordingReading(false);
-    setIsEvaluatingReading(false);
-    setReadingAudioBlob(null);
-    setReadingAudioUrl(null);
-    setReadingAudioSeconds(null);
-    setReadingError(null);
-  }, [readingAudioUrl]);
+  }, []);
 
   const mcQuestions = useMemo(() => {
     if (words.length < 1 || allWordsFromStore.length < 5) return [];
@@ -262,141 +221,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
   }, [words, activeTestType]);
 
   const twyhWords = useMemo(() => (activeTestType === 'typeWhatYouHear' ? shuffle(words) : []), [words, activeTestType]);
-  const supportsReadingRecording = useMemo(
-    () =>
-      typeof window !== 'undefined' &&
-      typeof MediaRecorder !== 'undefined' &&
-      !!navigator.mediaDevices?.getUserMedia,
-    []
-  );
-
-  const stopReadingTracks = useCallback(() => {
-    if (readingMediaStreamRef.current) {
-      readingMediaStreamRef.current.getTracks().forEach((track) => track.stop());
-      readingMediaStreamRef.current = null;
-    }
-  }, []);
-
-  const resetReadingRecording = useCallback(() => {
-    if (readingAudioUrl) {
-      URL.revokeObjectURL(readingAudioUrl);
-    }
-    setReadingAudioBlob(null);
-    setReadingAudioUrl(null);
-    setReadingAudioSeconds(null);
-    setReadingEvaluation(null);
-  }, [readingAudioUrl]);
-
-  const startReadingFluencyFromSession = useCallback(() => {
-    setActiveTestType('readingFluency');
-    setShowTestTypePicker(false);
-    setReadingError(null);
-  }, []);
-
-  const handleGenerateReadingArticle = useCallback(async () => {
-    setReadingError(null);
-    setIsGeneratingReadingArticle(true);
-    resetReadingRecording();
-    try {
-      const data = await generateReadingArticleFromWords(words, readingLength);
-      setReadingArticle(data.article);
-      setReadingExpectedWords(data.expectedWords);
-      setReadingEvaluation(null);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : 'Failed to generate article';
-      setReadingError(message);
-    } finally {
-      setIsGeneratingReadingArticle(false);
-    }
-  }, [generateReadingArticleFromWords, readingLength, resetReadingRecording, words]);
-
-  const handleStartReadingRecording = useCallback(async () => {
-    if (!supportsReadingRecording) {
-      setReadingError('Audio recording is not supported in this browser.');
-      return;
-    }
-    if (!readingArticle) {
-      setReadingError('Generate an article first.');
-      return;
-    }
-    setReadingError(null);
-    setReadingEvaluation(null);
-    readingChunksRef.current = [];
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      readingMediaStreamRef.current = stream;
-      const recorder = new MediaRecorder(stream);
-      readingMediaRecorderRef.current = recorder;
-      readingRecordingStartRef.current = Date.now();
-
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          readingChunksRef.current.push(event.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        setIsRecordingReading(false);
-        const elapsedSeconds =
-          readingRecordingStartRef.current !== null
-            ? Math.max((Date.now() - readingRecordingStartRef.current) / 1000, 0)
-            : 0;
-        setReadingAudioSeconds(Number(elapsedSeconds.toFixed(1)));
-        const blob = new Blob(readingChunksRef.current, {
-          type: recorder.mimeType || 'audio/webm',
-        });
-        setReadingAudioBlob(blob);
-        const nextUrl = URL.createObjectURL(blob);
-        setReadingAudioUrl(nextUrl);
-        stopReadingTracks();
-      };
-
-      recorder.onerror = () => {
-        setIsRecordingReading(false);
-        stopReadingTracks();
-        setReadingError('Recording failed. Please try again.');
-      };
-
-      recorder.start();
-      setIsRecordingReading(true);
-    } catch {
-      setReadingError('Microphone access denied or unavailable.');
-      setIsRecordingReading(false);
-      stopReadingTracks();
-    }
-  }, [readingArticle, stopReadingTracks, supportsReadingRecording]);
-
-  const handleStopReadingRecording = useCallback(() => {
-    if (readingMediaRecorderRef.current && readingMediaRecorderRef.current.state !== 'inactive') {
-      readingMediaRecorderRef.current.stop();
-    }
-  }, []);
-
-  const handleEvaluateReadingFluency = useCallback(async () => {
-    if (!readingArticle || !readingAudioBlob) {
-      setReadingError('Generate an article and record your reading first.');
-      return;
-    }
-
-    setReadingError(null);
-    setIsEvaluatingReading(true);
-    try {
-      const result = await evaluateReadingFluency(
-        readingAudioBlob,
-        readingArticle.article,
-        readingExpectedWords,
-        readingAudioSeconds ?? undefined
-      );
-      setReadingEvaluation(result);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : 'Failed to evaluate reading';
-      setReadingError(message);
-    } finally {
-      setIsEvaluatingReading(false);
-    }
-  }, [evaluateReadingFluency, readingArticle, readingAudioBlob, readingAudioSeconds, readingExpectedWords]);
-
   useEffect(() => {
     if (activeTestType !== 'synonymMatch' || words.length < 2) return;
     let cancelled = false;
@@ -445,15 +269,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
     const w = twyhWords[twyhIndex];
     if (w?.english) speakWord(w.english);
   }, [activeTestType, twyhIndex, twyhWords]);
-
-  useEffect(() => {
-    return () => {
-      if (readingAudioUrl) {
-        URL.revokeObjectURL(readingAudioUrl);
-      }
-      stopReadingTracks();
-    };
-  }, [readingAudioUrl, stopReadingTracks]);
 
   const currentScenario = scenarios[currentScenarioIndex];
   const scenarioWords: Word[] = currentScenario
@@ -610,7 +425,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
       { id: 'meaningToWordMC' as T, label: 'Meaning → Word (Options)', description: 'See an Arabic meaning and choose the correct English word from 5 options.', icon: '\uD83D\uDD20', color: 'from-teal-500/20 to-teal-600/10 border-teal-500/40 hover:border-teal-400' },
       { id: 'meaningTyping' as T, label: 'Type Word From Meaning', description: 'See an Arabic meaning and type the English word. Checks your spelling.', icon: '\u2328', color: 'from-indigo-500/20 to-indigo-600/10 border-indigo-500/40 hover:border-indigo-400' },
       { id: 'typeWhatYouHear' as T, label: 'Type What You Hear', description: 'Listen to the word and type it. Builds listening and spelling.', icon: '\uD83D\uDD0A', color: 'from-rose-500/20 to-rose-600/10 border-rose-500/40 hover:border-rose-400' },
-      { id: 'readingFluency' as T, label: 'Reading Fluency', description: 'Generate an article using this session\'s words, read it aloud, and get fluency feedback.', icon: '\uD83D\uDCD6', color: 'from-indigo-500/20 to-violet-600/10 border-violet-500/40 hover:border-violet-400' },
     ];
     return (
       <div className="space-y-6">
@@ -777,9 +591,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center">
-              <button onClick={startReadingFluencyFromSession} className="px-6 py-3 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-500 transition-colors">
-                Reading fluency with these words
-              </button>
               <button onClick={handleBack} className="px-6 py-3 bg-emerald-600 text-white rounded-lg font-semibold hover:bg-emerald-500 transition-colors">
                 Back to test types
               </button>
@@ -941,12 +752,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center">
-              <button
-                onClick={startReadingFluencyFromSession}
-                className="px-6 py-3 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-500 transition-colors"
-              >
-                Reading fluency with these words
-              </button>
               <button
                 onClick={handleBack}
                 className="px-6 py-3 bg-emerald-600 text-white rounded-lg font-semibold hover:bg-emerald-500 transition-colors"
@@ -1126,9 +931,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center">
-              <button onClick={startReadingFluencyFromSession} className="px-6 py-3 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-500 transition-colors">
-                Reading fluency with these words
-              </button>
               <button onClick={handleBack} className="px-6 py-3 bg-emerald-600 text-white rounded-lg font-semibold hover:bg-emerald-500 transition-colors">
                 Back to test types
               </button>
@@ -1302,12 +1104,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
 
             <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center">
               <button
-                onClick={startReadingFluencyFromSession}
-                className="px-6 py-3 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-500 transition-colors"
-              >
-                Reading fluency with these words
-              </button>
-              <button
                 onClick={handleBack}
                 className="px-6 py-3 bg-emerald-600 text-white rounded-lg font-semibold hover:bg-emerald-500 transition-colors"
               >
@@ -1408,208 +1204,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
     );
   }
 
-  // Reading Fluency test
-  if (activeTestType === 'readingFluency') {
-    return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-2xl sm:text-3xl font-bold text-white">Reading Fluency</h2>
-            <p className="text-gray-400 mt-1">
-              Build an article from this test session&apos;s words, read it aloud, and get AI feedback.
-            </p>
-          </div>
-          <button onClick={backToPicker} className="px-4 py-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg">
-            Back
-          </button>
-        </div>
-
-        <div className="bg-gray-800 border border-gray-700 rounded-xl p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xl font-semibold text-white">Generate article</h3>
-            <span className="text-sm px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/40">
-              {words.length} session words
-            </span>
-          </div>
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            <div className="flex rounded-lg border border-gray-600 overflow-hidden">
-              {[
-                { value: 'short' as const, label: 'Short (~80)' },
-                { value: 'medium' as const, label: 'Medium (~140)' },
-                { value: 'large' as const, label: 'Large (max 200)' },
-              ].map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setReadingLength(opt.value)}
-                  className={`px-3 py-2 text-sm font-medium transition-colors ${
-                    readingLength === opt.value
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={handleGenerateReadingArticle}
-              disabled={isGeneratingReadingArticle}
-              className="px-5 py-3 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isGeneratingReadingArticle ? 'Generating article...' : 'Generate from session words'}
-            </button>
-          </div>
-        </div>
-
-        {readingError && (
-          <div className="bg-rose-500/15 border border-rose-400/60 rounded-lg p-4">
-            <p className="text-rose-200">{readingError}</p>
-          </div>
-        )}
-
-        {readingArticle && (
-          <div className="bg-gray-800 border border-gray-700 rounded-xl p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xl sm:text-2xl font-bold text-white">{readingArticle.title}</h3>
-              <span className="text-sm px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/40">
-                {readingArticle.wordCount} words
-              </span>
-            </div>
-            <p className="text-gray-100 leading-7 whitespace-pre-line">{readingArticle.article}</p>
-            <div>
-              <p className="text-gray-400 text-sm mb-2">Target words to pronounce clearly:</p>
-              <div className="flex flex-wrap gap-2">
-                {readingExpectedWords.map((word) => (
-                  <span
-                    key={word}
-                    className="px-2.5 py-1 rounded-md bg-slate-700 text-slate-200 text-sm border border-slate-500"
-                  >
-                    {word}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {readingArticle && (
-          <div className="bg-gray-800 border border-gray-700 rounded-xl p-6 space-y-4">
-            <h3 className="text-xl font-semibold text-white">Record your reading</h3>
-            {!supportsReadingRecording && (
-              <p className="text-amber-300">
-                Your browser does not support audio recording. Please try a modern browser.
-              </p>
-            )}
-            <div className="flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={handleStartReadingRecording}
-                disabled={!supportsReadingRecording || isRecordingReading || isEvaluatingReading}
-                className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Start recording
-              </button>
-              <button
-                type="button"
-                onClick={handleStopReadingRecording}
-                disabled={!isRecordingReading}
-                className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-500 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Stop recording
-              </button>
-              <button
-                type="button"
-                onClick={resetReadingRecording}
-                disabled={isRecordingReading || (!readingAudioBlob && !readingEvaluation)}
-                className="px-4 py-2 rounded-lg bg-gray-700 text-white font-semibold hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Retry recording
-              </button>
-            </div>
-            {isRecordingReading && (
-              <p className="text-amber-300 flex items-center gap-2">
-                <span className="inline-block w-2 h-2 rounded-full bg-amber-300 animate-pulse" />
-                Recording in progress...
-              </p>
-            )}
-            {readingAudioBlob && readingAudioUrl && (
-              <div className="space-y-3">
-                <audio controls src={readingAudioUrl} className="w-full" />
-                <p className="text-gray-400 text-sm">
-                  Recorded length: {readingAudioSeconds ? `${readingAudioSeconds}s` : 'unknown'}
-                </p>
-                <button
-                  type="button"
-                  onClick={handleEvaluateReadingFluency}
-                  disabled={isEvaluatingReading || isRecordingReading}
-                  className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isEvaluatingReading ? 'Analyzing fluency...' : 'Get fluency feedback'}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {readingEvaluation && (
-          <div className="bg-gray-800 border border-gray-700 rounded-xl p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xl sm:text-2xl font-bold text-white">Fluency Feedback</h3>
-              <span
-                className={`px-4 py-2 rounded-lg font-bold ${
-                  readingEvaluation.score >= 80
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50'
-                    : readingEvaluation.score >= 60
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-400/50'
-                    : 'bg-rose-500/20 text-rose-300 border border-rose-400/50'
-                }`}
-              >
-                {readingEvaluation.score}/100
-              </span>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="bg-gray-700/50 border border-gray-600 rounded-lg p-4">
-                <p className="text-gray-400 text-sm">Fillers</p>
-                <p className="text-white text-xl font-semibold">{readingEvaluation.metrics.fillerCount}</p>
-                <p className="text-gray-300 text-sm mt-1">
-                  {readingEvaluation.metrics.fillerTerms.length > 0
-                    ? readingEvaluation.metrics.fillerTerms.join(', ')
-                    : 'None detected'}
-                </p>
-              </div>
-              <div className="bg-gray-700/50 border border-gray-600 rounded-lg p-4">
-                <p className="text-gray-400 text-sm">Long pauses</p>
-                <p className="text-white text-xl font-semibold">
-                  {readingEvaluation.metrics.longPauseCount}
-                </p>
-                <p className="text-gray-300 text-sm mt-1">
-                  Very long: {readingEvaluation.metrics.veryLongPauseCount}
-                </p>
-              </div>
-              <div className="bg-gray-700/50 border border-gray-600 rounded-lg p-4">
-                <p className="text-gray-400 text-sm">Estimated pace</p>
-                <p className="text-white text-xl font-semibold">
-                  {readingEvaluation.metrics.estimatedWpm ?? 'N/A'} WPM
-                </p>
-                <p className="text-gray-300 text-sm mt-1">
-                  Max pause: {readingEvaluation.metrics.maxPauseSeconds ?? 'N/A'}s
-                </p>
-              </div>
-            </div>
-            {readingArticle && (
-              <ReadingFluencyArticleBody
-                articleText={readingArticle.article}
-                highlights={readingEvaluation.highlights}
-              />
-            )}
-          </div>
-        )}
-      </div>
-    );
-  }
-
   // Synonym Match test
   if (activeTestType === 'synonymMatch') {
     if (synonymLoading || synonymQuestions.length === 0) {
@@ -1698,9 +1292,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center">
-              <button onClick={startReadingFluencyFromSession} className="px-6 py-3 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-500 transition-colors">
-                Reading fluency with these words
-              </button>
               <button onClick={handleBack} className="px-6 py-3 bg-emerald-600 text-white rounded-lg font-semibold hover:bg-emerald-500 transition-colors">
                 Back to test types
               </button>
@@ -1845,12 +1436,6 @@ export default function TestSession({ words, onBack, initialTestType }: TestSess
           </div>
 
           <div className="mt-6 flex flex-wrap gap-3">
-            <button
-              onClick={startReadingFluencyFromSession}
-              className="px-6 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-500"
-            >
-              Reading fluency with these words
-            </button>
             <button
               onClick={handleStartNewTest}
               className="px-6 py-2 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-500"

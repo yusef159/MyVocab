@@ -36,7 +36,6 @@ export type AppStateKey =
   | 'flashcards:active_session'
   | 'flashcards:session_size'
   | 'risk:completed_date'
-  | 'reading_fluency:state'
   | 'streak:daily_goal'
   | 'problem:streak_goal';
 
@@ -292,14 +291,6 @@ export async function saveProblemStreakGoal(goal: number): Promise<number> {
   const normalized = normalizeProblemStreakGoal(goal);
   await setAppState('problem:streak_goal', normalized);
   return normalized;
-}
-
-export async function getReadingFluencyState<T>(): Promise<T | null> {
-  return getAppState<T>('reading_fluency:state');
-}
-
-export async function saveReadingFluencyState<T>(state: T): Promise<void> {
-  await setAppState('reading_fluency:state', state);
 }
 
 export async function getAutoScheduleConfig(): Promise<AutoScheduleConfig | null> {

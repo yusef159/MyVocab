@@ -7,7 +7,6 @@ import WordList from './components/WordList';
 import Flashcards from './components/Flashcards';
 import TestTab from './components/TestTab';
 import GrammarTab from './components/GrammarTab';
-import ReadingFluencyTab from './components/ReadingFluencyTab';
 import Settings from './components/Settings';
 import { ViewportAnimationContext } from './hooks/useViewportAnimation';
 import { useVocabStore } from './stores/vocabStore';
@@ -136,18 +135,6 @@ function App() {
               Grammar
             </NavLink>
             <NavLink
-              to="/reading"
-              className={({ isActive }) =>
-                `flex-shrink-0 px-3 sm:px-4 py-2 rounded-lg text-sm sm:text-base transition-colors ${
-                  isActive
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-gray-300 hover:bg-gray-700'
-                }`
-              }
-            >
-              Reading Fluency
-            </NavLink>
-            <NavLink
               to="/settings"
               className={({ isActive }) =>
                 `flex-shrink-0 min-w-[2.75rem] px-3 py-2 rounded-lg text-sm transition-colors inline-flex items-center justify-center ${
@@ -191,7 +178,6 @@ function App() {
           <Route path="/flashcards" element={<Flashcards />} />
           <Route path="/test" element={<TestTab />} />
           <Route path="/grammar" element={<GrammarTab />} />
-          <Route path="/reading" element={<ReadingFluencyTab />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>
       </main>

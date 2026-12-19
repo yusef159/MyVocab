@@ -3,7 +3,7 @@
 MyVocab is a personal app for learning English vocabulary with Arabic meanings. Build a word list, review it with flashcards, and track your progress from the dashboard.
 
 - **Vocabulary** — Generate words by CEFR level or topic, look up meanings for words you enter, organize words with tags, or schedule automatic word generation.
-- **Review and practice** — Use spaced repetition, focus on at-risk or problem words, take quick quizzes and practice tests, and work through grammar and reading-aloud exercises with AI feedback.
+- **Review and practice** — Use spaced repetition, focus on at-risk or problem words, take quick quizzes and practice tests, and work through grammar exercises with AI feedback.
 - **Streaks and reminders** — Set a daily review goal and a correct-answer streak for problem words. The daily streak resets at 00:00 UTC. Flashcard reviews count toward it. Adding words and taking practice tests do not.
 - **Backups** — Export or restore a JSON backup from **My Words**, or schedule backups to Google Drive from **Settings**.
 
