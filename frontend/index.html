@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-launching>
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/favicon.png" />
@@ -10,9 +10,85 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="MyVocab" />
     <title>MyVocab - Learn English Vocabulary</title>
+    <script type="module" src="/src/launch.ts"></script>
+    <style>
+      html[data-launching] { background: #111827; }
+      html[data-launching] body > :not(#app-launch) { visibility: hidden; }
+      #app-launch {
+        --launch-bg: #111827;
+        --launch-text: #f3f4f6;
+        --launch-accent: #93c5fd;
+        --launch-ring: #334a6d;
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        display: grid;
+        place-items: center;
+        overflow: auto;
+        padding: 1.5rem;
+        background: var(--launch-bg);
+        color: var(--launch-text);
+        font: 1rem/1.5 system-ui, sans-serif;
+        text-align: center;
+        box-sizing: border-box;
+      }
+      #app-launch .launch-icon {
+        position: relative;
+        display: grid;
+        place-items: center;
+        inline-size: 6rem;
+        block-size: 6rem;
+        margin: 0 auto 1.25rem;
+      }
+      #app-launch .launch-icon::before,
+      #app-launch .launch-icon::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border: 2px solid var(--launch-ring);
+        border-radius: 50%;
+      }
+      #app-launch .launch-icon::after {
+        border-color: var(--launch-accent);
+        animation: launch-pulse 1.6s ease-out infinite;
+      }
+      #app-launch img { display: block; border-radius: .85rem; }
+      #app-launch p { margin: .25rem 0 0; }
+      #app-launch .launch-name { font-size: 1.35rem; font-weight: 700; }
+      #app-launch a { color: var(--launch-accent); text-decoration: underline; }
+      #app-launch .launch-recovery {
+        visibility: hidden;
+        animation: launch-reveal 0s step-end 10s forwards;
+      }
+      #app-launch[data-failed] .launch-recovery { visibility: visible; animation: none; }
+      #app-launch[data-failed] .launch-wait,
+      #app-launch[data-failed] .launch-icon::after { display: none; }
+      @keyframes launch-pulse {
+        from { transform: scale(.88); opacity: .84; }
+        to { transform: scale(1.18); opacity: 0; }
+      }
+      @keyframes launch-reveal { to { visibility: visible; } }
+      @media (prefers-reduced-motion: reduce) {
+        #app-launch .launch-icon::after { animation: none; }
+      }
+    </style>
   </head>
   <body>
+    <div id="app-launch" data-failure="Could not open MyVocab.">
+      <div>
+        <div class="launch-icon" aria-hidden="true"><img src="/icon-192.png" alt="" width="56" height="56"></div>
+        <p class="launch-name">MyVocab</p>
+        <p id="launch-message" role="status"><span class="launch-wait">Loading…</span></p>
+        <div class="launch-recovery">
+          <p class="launch-wait" role="status">Taking longer than expected.</p>
+          <a id="launch-reload" href="">Reload</a>
+        </div>
+        <noscript>
+          <style>#app-launch .launch-wait, #app-launch .launch-recovery, #app-launch .launch-icon::after { display: none; }</style>
+          <p>Enable JavaScript and reload to open MyVocab.</p>
+        </noscript>
+      </div>
+    </div>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
