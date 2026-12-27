@@ -57,6 +57,14 @@ npm run dev
 
 Open `http://localhost:4000`. Express serves the compiled frontend alongside the API. The frontend uses relative `/api` URLs, so the standalone Vite server on port 3000 needs an API proxy for full app functionality. With the commands above, rebuild from the repository root with `npm --prefix frontend run build` after frontend changes. The backend watcher handles changes to backend source files.
 
+## Scan a book
+
+Open **Scan Book**, allow camera access, and hold the page steady. Tap a word or drag across a phrase. Use **Pause** to keep the recognized page still. Edit the selections in the tray, then choose **Save to Reading Inbox**. The scanner recognizes English on the device and sends selected text and its surrounding line when you save.
+
+Open **Reading Inbox** on any device connected to the same MyVocab instance. Enter the meaning and an example, or use **Suggest with AI** to get suggestions based on the captured text. Choose **Save to My Words** when the entry is ready for flashcards.
+
+Camera access works at `http://localhost:4000` on the host. For a phone or another computer, serve MyVocab over HTTPS with a certificate trusted by that device. If your Pi serves plain HTTP on the LAN, use an HTTPS reverse proxy in front of port 4000 or paste recognized text into **Scan Book**.
+
 ## Settings
 
 Telegram reminders, Google Drive Backup, Daily Streak Goal, and Problem Word Streak can each be expanded or collapsed. Each card shows a summary of its saved settings and remembers its open or closed state in the same browser. The Telegram and Google Drive switches work from their headers, even when the details are collapsed.
@@ -91,7 +99,7 @@ Configure an rclone Google Drive remote on the host. If its configuration file i
 
 In **Settings → Google Drive Backup**, use a destination such as `gdrive:MyVocab backup/myvocab-backup.json`. Choose a daily, weekly, or monthly schedule and use the header switch to enable it. Use **Backup Now** to verify an upload and check the last run status in Settings.
 
-A JSON backup contains words, tags, review history, daily counts, streaks, and grammar progress. Restoring replaces those records. Server configuration, reminder and backup schedules, and browser preferences are kept separately. If you're moving from an older browser-only version, **My Words** also has an option to import legacy IndexedDB data from the browser that contains it.
+A JSON backup contains words, tags, pending Reading Inbox entries, review history, daily counts, streaks, and grammar progress. Restoring replaces those records. Server configuration, reminder and backup schedules, and browser preferences are kept separately. If you're moving from an older browser-only version, **My Words** also has an option to import legacy IndexedDB data from the browser that contains it.
 
 ## Project layout and checks
 

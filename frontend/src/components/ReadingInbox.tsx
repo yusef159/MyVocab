@@ -1,0 +1,200 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import WordSelector, { type WordSelectorDraft } from './WordSelector';
+import {
+  discardReadingEntry,
+  finishReadingEntry,
+  loadReadingInbox,
+  suggestReadingMeaning,
+  type ReadingInboxEntry,
+} from '../lib/readingInbox';
+import type { WordSuggestion } from '../types';
+import { useVocabStore } from '../stores/vocabStore';
+
+interface ReadingReviewProps {
+  entry: ReadingInboxEntry;
+  onLater: () => void;
+  onDone: (message: string) => void;
+}
+
+function ReadingReview({ entry, onLater, onDone }: ReadingReviewProps) {
+  const [suggestion, setSuggestion] = useState<WordSuggestion>({
+    english: entry.english,
+    arabicMeanings: [],
+    exampleSentences: [],
+  });
+  const [draft, setDraft] = useState<WordSelectorDraft>({ meanings: [], sentences: [], explanations: [], english: '' });
+  const [working, setWorking] = useState<'suggest' | 'save' | 'discard'>();
+  const [error, setError] = useState('');
+  const [discarding, setDiscarding] = useState(false);
+  const request = useRef<AbortController>();
+  const loadWords = useVocabStore(state => state.loadWords);
+  const loadStats = useVocabStore(state => state.loadStats);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function suggest() {
+    const controller = new AbortController();
+    request.current = controller;
+    setWorking('suggest');
+    setError('');
+    try {
+      const next = await suggestReadingMeaning(entry, controller.signal);
+      if (controller.signal.aborted) return;
+      setSuggestion(next);
+      setDraft(previous => ({
+        ...previous,
+        meanings: previous.arabicEdit?.trim() || !next.arabicMeanings.length ? [] : [0],
+        sentences: previous.sentenceEdit?.trim() || !next.exampleSentences.length ? [] : [0],
+        explanations: [],
+      }));
+    } catch {
+      if (!controller.signal.aborted) setError('Could not get AI suggestions. Retry or enter the meaning and example below.');
+    } finally {
+      if (!controller.signal.aborted) setWorking(undefined);
+    }
+  }
+
+  async function save(arabicMeanings: string[], examples: string[], englishMeaning?: string) {
+    setWorking('save');
+    setError('');
+    try {
+      const result = await finishReadingEntry(entry.id, arabicMeanings, examples, englishMeaning);
+      if (result !== 'missing') {
+        void loadWords();
+        void loadStats();
+      }
+      onDone(result === 'saved'
+        ? `Saved “${entry.english}” to My Words.`
+        : result === 'duplicate'
+          ? `“${entry.english}” is already in My Words.`
+          : 'This entry has already been removed from the inbox.');
+    } catch {
+      setError('Could not save this entry. Your edits are still here.');
+      setWorking(undefined);
+    }
+  }
+
+  async function discard() {
+    setWorking('discard');
+    setError('');
+    try {
+      await discardReadingEntry(entry.id);
+      onDone(`Removed “${entry.english}” from the inbox.`);
+    } catch {
+      setError('Could not remove this entry. Try again.');
+      setWorking(undefined);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {entry.context && (
+        <blockquote className="break-words border-l-2 border-emerald-500 px-3 py-1 text-sm text-gray-300">
+          {entry.context}
+        </blockquote>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" disabled={!!working || !!suggestion.arabicMeanings.length} onClick={() => void suggest()}
+          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+          {working === 'suggest' ? 'Getting suggestions…' : 'Suggest with AI'}
+        </button>
+        {discarding ? (
+          <>
+            <button type="button" disabled={!!working} onClick={() => void discard()} className="text-sm font-medium text-red-300 hover:underline">
+              Confirm removal
+            </button>
+            <button type="button" disabled={!!working} onClick={() => setDiscarding(false)} className="text-sm text-gray-300 hover:underline">
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button type="button" disabled={!!working} onClick={() => setDiscarding(true)} className="text-sm text-gray-300 hover:text-red-300">
+            Remove from inbox
+          </button>
+        )}
+      </div>
+      {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+      <WordSelector
+        suggestion={suggestion}
+        controlledDraft={draft}
+        onDraftChange={setDraft}
+        busy={!!working}
+        skipLabel="Later"
+        saveLabel="Save to My Words"
+        onSkip={onLater}
+        onSave={(_english, meanings, examples, _topic, englishMeaning) => void save(meanings, examples, englishMeaning)}
+      />
+    </div>
+  );
+}
+
+export default function ReadingInbox() {
+  const location = useLocation();
+  const [entries, setEntries] = useState<ReadingInboxEntry[]>([]);
+  const [active, setActive] = useState<string>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [notice, setNotice] = useState<string>(location.state?.captureNotice ?? '');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(false);
+    void loadReadingInbox(controller.signal).then(items => {
+      if (!controller.signal.aborted) setEntries(items);
+    }).catch(() => {
+      if (!controller.signal.aborted) setError(true);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [refresh]);
+
+  const current = entries.find(item => item.id === active);
+
+  function complete(message: string) {
+    const remaining = entries.filter(item => item.id !== active);
+    const nextIndex = Math.min(entries.findIndex(item => item.id === active), remaining.length - 1);
+    setEntries(remaining);
+    setActive(remaining[nextIndex]?.id);
+    setNotice(message);
+  }
+
+  return (
+    <section className="mx-auto max-w-4xl space-y-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold text-white">Reading Inbox</h2>
+          {!loading && !error && <p className="text-sm text-gray-400">{entries.length} pending</p>}
+        </div>
+        <Link to="/scan" className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500">
+          Scan Book
+        </Link>
+      </header>
+      {notice && <p role="status" className="rounded-lg border border-emerald-800 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-200">{notice}</p>}
+      {loading && <p role="status" className="text-gray-300">Loading inbox…</p>}
+      {error && (
+        <p role="alert" className="text-red-300">
+          Could not load the inbox. <button className="underline" onClick={() => setRefresh(value => value + 1)}>Retry</button>
+        </p>
+      )}
+      {!loading && !error && !entries.length && <p className="rounded-xl border border-gray-700 bg-gray-800 p-5 text-gray-300">No words waiting to be reviewed.</p>}
+      {!loading && !error && !current && entries.length > 0 && (
+        <ul className="divide-y divide-gray-700 rounded-xl border border-gray-700 bg-gray-800">
+          {entries.map(entry => (
+            <li key={entry.id}>
+              <button type="button" onClick={() => { setActive(entry.id); setNotice(''); }}
+                className="block w-full rounded-lg px-4 py-3 text-left hover:bg-gray-700">
+                <span className="block break-words font-semibold text-white">{entry.english}</span>
+                {entry.context && <span className="mt-1 block truncate text-sm text-gray-400">{entry.context}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {current && <ReadingReview key={current.id} entry={current} onLater={() => setActive(undefined)} onDone={complete} />}
+    </section>
+  );
+}

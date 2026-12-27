@@ -31,6 +31,7 @@ function StartupApp({ onReady }: { onReady: () => void }) {
 
 export function mount(onReady: () => void, onError: (error: unknown) => void) {
   installPullToRefresh({
+    canStart: () => window.location.pathname !== '/scan',
     confirmRefresh: () => window.location.pathname === '/'
       || window.confirm('Reload MyVocab? Unsaved changes or an in-progress session may be lost.'),
   });

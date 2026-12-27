@@ -146,6 +146,13 @@ export type AppStateKey =
   | 'telegram:reminder_config'
   | 'telegram:reminder_state';
 
+export interface ReadingInboxEntry {
+  id: string;
+  english: string;
+  context?: string;
+  createdAt: string;
+}
+
 export interface BackupPayloadV1 {
   schemaVersion: 1;
   exportedAt: string;
@@ -155,6 +162,7 @@ export interface BackupPayloadV1 {
   streakData: StreakData[];
   dailyReviewCounts: DailyReviewCount[];
   grammarProgress: GrammarProgress[];
+  readingInbox?: ReadingInboxEntry[];
 }
 
 const STREAK_ID = 'main-streak';
@@ -369,6 +377,13 @@ export function initDatabase(): void {
       interval INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       last_reviewed_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS reading_inbox (
+      id TEXT PRIMARY KEY,
+      english TEXT NOT NULL UNIQUE,
+      context TEXT,
+      created_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS word_review_events (
@@ -925,6 +940,53 @@ export function addWord(input: {
   return { id, isDuplicate: false };
 }
 
+export function getReadingInbox(): ReadingInboxEntry[] {
+  return db.prepare(`
+    SELECT id, english, context, created_at AS createdAt
+    FROM reading_inbox ORDER BY created_at, rowid
+  `).all().map(row => {
+    const { context, ...entry } = row as Omit<ReadingInboxEntry, 'context'> & { context: string | null };
+    return { ...entry, context: context ?? undefined };
+  });
+}
+
+function insertReadingInboxEntry(entry: ReadingInboxEntry): boolean {
+  const english = normalizeEnglishWord(entry.english);
+  if (wordExists(english)) return false;
+  return db.prepare(`
+    INSERT INTO reading_inbox (id, english, context, created_at)
+    VALUES (?, ?, ?, ?) ON CONFLICT(english) DO NOTHING
+  `).run(entry.id, english, entry.context ?? null, entry.createdAt).changes > 0;
+}
+
+export function addReadingInboxBatch(entries: Pick<ReadingInboxEntry, 'english' | 'context'>[]) {
+  return db.transaction(() => {
+    const createdAt = nowIso();
+    const skipped: string[] = [];
+    for (const entry of entries) {
+      if (!insertReadingInboxEntry({ ...entry, id: randomUUID(), createdAt })) {
+        skipped.push(entry.english);
+      }
+    }
+    return { added: entries.length - skipped.length, skipped };
+  }).immediate();
+}
+
+export function discardReadingInboxEntry(id: string): void {
+  db.prepare('DELETE FROM reading_inbox WHERE id = ?').run(id);
+}
+
+export function finishReadingInboxEntry(id: string, input: Omit<Parameters<typeof addWord>[0], 'english'>) {
+  return db.transaction(() => {
+    const entry = db.prepare('SELECT english FROM reading_inbox WHERE id = ?').get(id) as
+      Pick<ReadingInboxEntry, 'english'> | undefined;
+    if (!entry) return undefined;
+    const result = addWord({ ...input, english: entry.english });
+    discardReadingInboxEntry(id);
+    return result;
+  }).immediate();
+}
+
 function logWordReviewEvent(wordId: string, result: ReviewResult, createdAt = nowIso(), eventId: string = randomUUID()): void {
   db.prepare(
     'INSERT INTO word_review_events (id, word_id, result, delta, created_at) VALUES (?, ?, ?, ?, ?)'
@@ -1479,6 +1541,7 @@ export function exportFullBackup(): BackupPayloadV1 {
   }));
 
   const grammarProgress = getAllGrammarProgress();
+  const readingInbox = getReadingInbox();
 
   return {
     schemaVersion: 1,
@@ -1489,6 +1552,7 @@ export function exportFullBackup(): BackupPayloadV1 {
     streakData,
     dailyReviewCounts,
     grammarProgress,
+    ...(readingInbox.length ? { readingInbox } : {}),
   };
 }
 
@@ -1529,6 +1593,7 @@ export function importFullBackup(payload: BackupPayloadV1): {
     db.prepare('DELETE FROM streak_data').run();
     db.prepare('DELETE FROM daily_review_counts').run();
     db.prepare('DELETE FROM grammar_progress').run();
+    db.prepare('DELETE FROM reading_inbox').run();
 
     for (const word of payload.words) {
       insertWord.run(
@@ -1550,6 +1615,9 @@ export function importFullBackup(payload: BackupPayloadV1): {
 
     for (const word of payload.words) {
       setWordTags(word.id, word.tags ?? (word.tag ? [word.tag] : []));
+    }
+    for (const entry of payload.readingInbox ?? []) {
+      insertReadingInboxEntry(entry);
     }
     for (const tag of payload.tags ?? []) {
       db.prepare('INSERT INTO word_tags (name, last_used_at) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET last_used_at = excluded.last_used_at').run(tag.name, tag.lastUsedAt);

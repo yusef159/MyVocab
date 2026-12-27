@@ -17,6 +17,7 @@ const generateSchema = z.object({
 
 const suggestSchema = z.object({
   word: z.string().min(1).max(100),
+  context: z.string().trim().max(1000).optional(),
 });
 
 const explainSchema = z.object({
@@ -157,8 +158,8 @@ router.post('/suggest', async (req, res) => {
       });
     }
 
-    const { word } = validation.data;
-    const suggestion = await suggestMeanings(word);
+    const { word, context } = validation.data;
+    const suggestion = await suggestMeanings(word, context);
 
     res.json({ suggestion });
   } catch (error) {

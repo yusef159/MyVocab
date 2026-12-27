@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import Dashboard from './components/Dashboard';
 import WordGenerator from './components/WordGenerator';
 import ManualInput from './components/ManualInput';
+import ReadingInbox from './components/ReadingInbox';
+import ScanBook from './components/ScanBook';
 import WordList from './components/WordList';
 import Flashcards from './components/Flashcards';
 import TestTab from './components/TestTab';
@@ -110,6 +112,18 @@ function App() {
             >
               Manual Input
             </NavLink>
+            {[
+              { path: '/scan', label: 'Scan Book' },
+              { path: '/reading-inbox', label: 'Reading Inbox' },
+            ].map(({ path, label }) => (
+              <NavLink key={path} to={path} className={({ isActive }) =>
+                `flex-shrink-0 rounded-lg px-3 py-2 text-sm sm:px-4 sm:text-base ${isActive
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-gray-300 hover:bg-gray-700'}`
+              }>
+                {label}
+              </NavLink>
+            ))}
             <NavLink
               to="/test"
               className={({ isActive }) =>
@@ -174,6 +188,8 @@ function App() {
           } />
           <Route path="/generate" element={<WordGenerator />} />
           <Route path="/manual" element={<ManualInput />} />
+          <Route path="/scan" element={<ScanBook />} />
+          <Route path="/reading-inbox" element={<ReadingInbox />} />
           <Route path="/words" element={<WordList />} />
           <Route path="/flashcards" element={<Flashcards />} />
           <Route path="/test" element={<TestTab />} />

@@ -1,4 +1,5 @@
 import type { MasteryReview } from "../lib/wordMastery";
+import type { ReadingInboxEntry } from '../lib/readingInbox';
 import axios from 'axios';
 import Dexie from 'dexie';
 import type {
@@ -396,6 +397,7 @@ export interface BackupPayloadV1 {
   streakData: StreakData[];
   dailyReviewCounts: DailyReviewCount[];
   grammarProgress: GrammarProgress[];
+  readingInbox?: ReadingInboxEntry[];
 }
 
 export async function exportFullBackup(): Promise<BackupPayloadV1> {

@@ -179,3 +179,17 @@ html.standalone-refresh {
   white-space: nowrap;
   pointer-events: none;
 }
+
+.book-scan-line {
+  top: 50%;
+  animation: book-scan-sweep 2.4s ease-in-out infinite alternate;
+}
+
+@keyframes book-scan-sweep {
+  from { top: 14%; }
+  to { top: 86%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .book-scan-line { animation: none; }
+}

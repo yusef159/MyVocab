@@ -1,12 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  addReadingInboxBatch,
   addWord,
   getTags,
   bulkAddWords,
   changeWordImportHistory,
   deleteWord,
+  discardReadingInboxEntry,
   exportFullBackup,
+  finishReadingInboxEntry,
   getAllGrammarProgress,
   getBackupScheduleConfig,
   getBackupRunStatus,
@@ -15,6 +18,7 @@ import {
   getEarliestReviewDate,
   getFlashcardLastCompletedSession,
   getNewWordsLearned,
+  getReadingInbox,
   getReviewCountsByDateRange,
   getRiskWords,
   getStreakData,
@@ -60,6 +64,16 @@ const updateWordContentSchema = z.object({
   englishMeaning: z.string().nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(80)).optional(),
   tag: z.string().trim().min(1).max(80).nullable().optional(),
+});
+
+const readingInboxCaptureSchema = z.object({
+  english: z.string().trim().min(1).max(100).regex(/\p{L}/u),
+  context: z.string().trim().max(1000).optional(),
+});
+
+const finishReadingInboxSchema = addWordSchema.omit({ english: true }).extend({
+  arabicMeanings: z.array(z.string().trim().min(1)).min(1),
+  exampleSentences: z.array(z.string().trim().min(1)).min(1).max(3),
 });
 
 const updateWordReviewCountsSchema = z.object({
@@ -151,6 +165,10 @@ const appStateKeySchema = z.enum([
 const backupSchema = z.object({
   schemaVersion: z.literal(1),
   exportedAt: z.string(),
+  readingInbox: z.array(readingInboxCaptureSchema.extend({
+    id: z.string().uuid(),
+    createdAt: z.string().datetime(),
+  })).optional(),
   tags: z.array(z.object({ name: z.string().trim().min(1).max(80), lastUsedAt: z.string() })).optional(),
   words: z.array(
     z.object({
@@ -218,6 +236,29 @@ const backupRunSchema = z.object({
 });
 
 router.get('/tags', (_req, res) => res.json({ tags: getTags() }));
+
+router.get('/reading-inbox', (_req, res) => {
+  res.json({ entries: getReadingInbox() });
+});
+
+router.post('/reading-inbox', (req, res) => {
+  const parsed = z.array(readingInboxCaptureSchema).min(1).max(100).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid reading inbox batch' });
+  res.json(addReadingInboxBatch(parsed.data));
+});
+
+router.post('/reading-inbox/:id/finish', (req, res) => {
+  const parsed = finishReadingInboxSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'A meaning and an example sentence are required' });
+  const result = finishReadingInboxEntry(req.params.id, parsed.data);
+  if (!result) return res.status(404).json({ error: 'This entry is no longer in the Reading Inbox' });
+  res.json(result);
+});
+
+router.delete('/reading-inbox/:id', (req, res) => {
+  discardReadingInboxEntry(req.params.id);
+  res.status(204).end();
+});
 
 router.get('/words', (_req, res) => {
   res.json({ words: getAllWords() });

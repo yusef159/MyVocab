@@ -92,8 +92,8 @@ async function generateWordsByPrompt(prompt: string, maxTokens: number): Promise
   }
 }
 
-export async function suggestMeanings(word: string): Promise<WordSuggestion> {
-  const prompt = suggestMeaningsPrompt(word);
+export async function suggestMeanings(word: string, context?: string): Promise<WordSuggestion> {
+  const prompt = suggestMeaningsPrompt(word, context);
   const openai = getOpenAIClient();
 
   const response = await openai.chat.completions.create({

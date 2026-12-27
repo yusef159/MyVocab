@@ -31,9 +31,11 @@ export interface WordSelectorDraft {
 
 interface WordSelectorProps {
   initialDraft?: WordSelectorDraft;
+  controlledDraft?: WordSelectorDraft;
   onDraftChange?: (draft: WordSelectorDraft) => void;
   busy?: boolean;
   skipLabel?: string;
+  saveLabel?: string;
   hideSkip?: boolean;
   suggestion: WordSuggestion;
   topic?: string;
@@ -53,9 +55,11 @@ export default function WordSelector({
   onSave,
   onSkip,
   initialDraft,
+  controlledDraft,
   onDraftChange,
   busy,
   skipLabel = 'Skip',
+  saveLabel = 'Save Word',
   hideSkip,
 }: WordSelectorProps) {
   const explainWord = useVocabStore((s) => s.explainWord);
@@ -63,9 +67,10 @@ export default function WordSelector({
   const englishExplanationOptions = useVocabStore((s) => s.englishExplanationOptions);
   const isExplainingLoading = useVocabStore((s) => s.isExplainingLoading);
 
-  const [draft, setDraft] = useState<WordSelectorDraft>(initialDraft ?? {
+  const [localDraft, setDraft] = useState<WordSelectorDraft>(initialDraft ?? {
     meanings: [], sentences: [], explanations: [], english: '',
   });
+  const draft = controlledDraft ?? localDraft;
   const selectedMeanings = new Set(draft.meanings);
   const selectedSentenceIndices = new Set(draft.sentences);
   const selectedEnglishMeanings = new Set(draft.explanations);
@@ -79,7 +84,7 @@ export default function WordSelector({
 
   const updateDraft = (patch: Partial<WordSelectorDraft>) => {
     const next = { ...draft, ...patch };
-    setDraft(next);
+    if (!controlledDraft) setDraft(next);
     onDraftChange?.(next);
   };
 
@@ -265,7 +270,7 @@ export default function WordSelector({
               : 'bg-gray-700 text-gray-500 cursor-not-allowed'
           }`}
         >
-          Save Word
+          {saveLabel}
         </button>
       </div>
     </div>
