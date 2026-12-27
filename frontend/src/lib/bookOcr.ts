@@ -1,6 +1,8 @@
 import { createWorker, OEM, PSM } from 'tesseract.js';
+import { simd } from 'wasm-feature-detect';
 import workerPath from 'tesseract.js/dist/worker.min.js?url';
-import corePath from 'tesseract.js-core/tesseract-core-lstm.wasm.js?url';
+import standardCorePath from 'tesseract.js-core/tesseract-core-lstm.wasm.js?url';
+import simdCorePath from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url';
 import languagePath from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url';
 
 export interface BookWord {
@@ -14,6 +16,8 @@ export interface BookWord {
 }
 
 export async function openBookOcr(signal: AbortSignal) {
+  const corePath = await simd() ? simdCorePath : standardCorePath;
+  signal.throwIfAborted();
   const worker = await createWorker('eng', OEM.LSTM_ONLY, {
     workerPath,
     workerBlobURL: false,
@@ -55,15 +59,4 @@ export async function openBookOcr(signal: AbortSignal) {
       }))
     ));
   };
-}
-
-export function stableBookWords(previous: BookWord[], current: BookWord[]): boolean {
-  if (!current.length || !previous.length) return false;
-  let matches = 0;
-  for (const word of current) {
-    if (previous.some(candidate => candidate.text.toLowerCase() === word.text.toLowerCase()
-      && Math.abs(candidate.left - word.left) < 0.025
-      && Math.abs(candidate.top - word.top) < 0.025)) matches += 1;
-  }
-  return matches >= Math.max(current.length, previous.length) * 0.65;
 }

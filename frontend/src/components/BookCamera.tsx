@@ -8,18 +8,16 @@ interface Selection {
   last: number;
 }
 
-const SAMPLE_INTERVAL = 520;
+const RETRY_DELAY = 180;
 
 export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapture) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const still = useRef<HTMLCanvasElement>(null);
   const gesture = useRef<Selection>();
-  const paused = useRef(false);
-  const generation = useRef(0);
+  const scanAgain = useRef<() => void>();
   const [ratio, setRatio] = useState(4 / 3);
   const [words, setWords] = useState<BookWord[]>([]);
   const [selectedRange, setSelectedRange] = useState<[number, number]>();
-  const [isPaused, setIsPaused] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -32,19 +30,11 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
     const preview = video.current!;
     const snapshot = still.current!;
     const frame = document.createElement('canvas');
-    const probe = document.createElement('canvas');
-    probe.width = 32;
-    probe.height = 24;
-    const probeContext = probe.getContext('2d', { willReadFrequently: true });
-    let previous: BookWord[] = [];
-    let previousPixels: Uint8ClampedArray | undefined;
-    let recognitionRunning = false;
-    let lastSample = -Infinity;
-    let lastRatio = 0;
 
     const stop = () => {
       controller.abort();
       window.clearTimeout(timer);
+      scanAgain.current = undefined;
       stream?.getTracks().forEach(track => track.stop());
       preview.srcObject = null;
     };
@@ -85,7 +75,7 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
       }
 
       try {
-        const { openBookOcr, stableBookWords } = await import('../lib/bookOcr');
+        const { openBookOcr } = await import('../lib/bookOcr');
         if (signal.aborted) return;
         timer = window.setTimeout(failRecognition, 30000);
         const recognize = await openBookOcr(signal);
@@ -93,71 +83,43 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
         if (signal.aborted) return;
         setIsReady(true);
 
-        async function sample(sampleVersion: number) {
+        async function scanPage() {
+          if (signal.aborted) return;
+          if (!preview.videoWidth || !preview.videoHeight) {
+            timer = window.setTimeout(scanPage, RETRY_DELAY);
+            return;
+          }
           try {
             const scale = Math.min(1, 1280 / Math.max(preview.videoWidth, preview.videoHeight));
             frame.width = Math.round(preview.videoWidth * scale);
             frame.height = Math.round(preview.videoHeight * scale);
+            setRatio(preview.videoWidth / preview.videoHeight);
             const context = frame.getContext('2d');
             if (!context) throw new Error('Could not read a camera frame');
             context.drawImage(preview, 0, 0, frame.width, frame.height);
             const found = await recognize(frame);
-            if (signal.aborted || sampleVersion !== generation.current || paused.current || gesture.current) return;
-            if (stableBookWords(previous, found)) {
-              snapshot.width = frame.width;
-              snapshot.height = frame.height;
-              snapshot.getContext('2d')?.drawImage(frame, 0, 0);
-              setWords(found);
-            } else {
-              setWords([]);
+            if (signal.aborted) return;
+            if (!found.some(word => /\p{L}/u.test(word.text))) {
+              timer = window.setTimeout(scanPage, RETRY_DELAY);
+              return;
             }
-            previous = found;
+            snapshot.width = frame.width;
+            snapshot.height = frame.height;
+            const snapshotContext = snapshot.getContext('2d');
+            if (!snapshotContext) throw new Error('Could not show the scanned page');
+            snapshotContext.drawImage(frame, 0, 0);
+            setWords(found);
+            scanAgain.current = () => {
+              scanAgain.current = undefined;
+              setWords([]);
+              void scanPage();
+            };
           } catch {
             if (!signal.aborted) failRecognition();
-          } finally {
-            recognitionRunning = false;
           }
         }
 
-        function tick() {
-          if (signal.aborted) return;
-          if (!paused.current && !gesture.current && preview.videoWidth && preview.videoHeight) {
-            const nextRatio = preview.videoWidth / preview.videoHeight;
-            if (nextRatio !== lastRatio) {
-              lastRatio = nextRatio;
-              setRatio(nextRatio);
-              setWords([]);
-              previous = [];
-              previousPixels = undefined;
-              generation.current += 1;
-            }
-            if (probeContext) {
-              probeContext.drawImage(preview, 0, 0, probe.width, probe.height);
-              const pixels = probeContext.getImageData(0, 0, probe.width, probe.height).data;
-              if (previousPixels) {
-                let change = 0;
-                for (let index = 0; index < pixels.length; index += 4) {
-                  change += Math.abs(pixels[index] - previousPixels[index]);
-                }
-                if (change / (pixels.length / 4) > 16) {
-                  setWords([]);
-                  previous = [];
-                  generation.current += 1;
-                }
-              }
-              previousPixels = pixels;
-            }
-            const now = performance.now();
-            if (!recognitionRunning && now - lastSample >= SAMPLE_INTERVAL) {
-              lastSample = now;
-              recognitionRunning = true;
-              void sample(generation.current);
-            }
-          }
-          timer = window.setTimeout(tick, 140);
-        }
-
-        tick();
+        void scanPage();
       } catch {
         if (!signal.aborted) failRecognition();
       }
@@ -177,8 +139,6 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
     setError('');
     setWords([]);
     setIsReady(false);
-    setIsPaused(false);
-    paused.current = false;
     setAttempt(value => value + 1);
   }
 
@@ -196,7 +156,6 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
     const surface = event.currentTarget.parentElement;
     surface?.setPointerCapture(event.pointerId);
     gesture.current = { pointerId: event.pointerId, first: index, last: index };
-    generation.current += 1;
     setSelectedRange([index, index]);
   }
 
@@ -220,16 +179,25 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
     if (commit) addRange(current.first, current.last);
   }
 
-  const isFrozen = isPaused || !!selectedRange;
   return (
     <div className="space-y-3">
+      {!error && (
+        <div className="flex min-h-9 items-center justify-between gap-3 text-sm text-gray-400">
+          <p role="status">{!isReady ? 'Starting camera and text recognition…' : words.length
+            ? 'Tap a word or drag across a phrase.' : 'Point the camera at the text you want to scan.'}</p>
+          {words.length > 0 && (
+            <button type="button" disabled={!!selectedRange}
+              className="shrink-0 rounded-lg border border-gray-600 px-3 py-1.5 text-gray-200 hover:bg-gray-700 disabled:opacity-40"
+              onClick={() => scanAgain.current?.()}>
+              Scan again
+            </button>
+          )}
+        </div>
+      )}
       <div className={error ? 'hidden' : 'relative mx-auto overflow-hidden rounded-xl border border-gray-700 bg-black'}
         style={{ aspectRatio: ratio, maxWidth: `min(100%, calc(64dvh * ${ratio}))` }}>
         <video ref={video} autoPlay muted playsInline className="absolute inset-0 h-full w-full" />
-        <canvas ref={still} className={`pointer-events-none absolute inset-0 h-full w-full ${isFrozen ? '' : 'invisible'}`} />
-        {!error && !words.length && (
-          <div aria-hidden="true" className="book-scan-line pointer-events-none absolute inset-x-3 h-px bg-emerald-300 shadow-[0_0_14px_3px_rgba(52,211,153,0.65)]" />
-        )}
+        <canvas ref={still} className={`pointer-events-none absolute inset-0 h-full w-full ${words.length ? '' : 'invisible'}`} />
         <div className="absolute inset-0 touch-none select-none"
           onPointerMove={extendSelection}
           onPointerUp={event => endSelection(event, true)}
@@ -257,28 +225,11 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
           })}
         </div>
       </div>
-      {error ? (
+      {error && (
         <div className="rounded-xl border border-gray-700 bg-gray-800 p-4">
           <p role="alert" className="text-sm text-gray-300">{error}</p>
           <button type="button" className="mt-2 text-sm font-semibold text-emerald-300 hover:underline" onClick={restart}>
             Retry camera
-          </button>
-        </div>
-      ) : (
-        <div className="flex min-h-9 items-center justify-between gap-3 text-sm text-gray-400">
-          <p>{isPaused ? 'Preview paused' : !isReady ? 'Starting camera and text recognition…' : words.length
-            ? 'Tap a word or drag across a phrase.' : 'Hold the page steady while text is detected.'}</p>
-          <button type="button" disabled={!words.length || !!selectedRange}
-            className="shrink-0 rounded-lg border border-gray-600 px-3 py-1.5 text-gray-200 hover:bg-gray-700 disabled:opacity-40"
-            onClick={() => {
-              paused.current = !paused.current;
-              generation.current += 1;
-              setIsPaused(paused.current);
-              if (!paused.current) {
-                setWords([]);
-              }
-            }}>
-            {isPaused ? 'Resume' : 'Pause'}
           </button>
         </div>
       )}

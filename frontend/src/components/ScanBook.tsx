@@ -79,6 +79,11 @@ export default function ScanBook() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-bold text-white">Scan Book</h2>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <button type="button" disabled={saving} aria-controls="book-camera"
+            onClick={() => setCameraOpen(open => !open)}
+            className="rounded-lg border border-gray-600 px-3 py-2 text-sm font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-40">
+            {cameraOpen ? 'Close camera' : 'Open camera'}
+          </button>
           {entries.length > 0 && (
             <button type="button" onClick={() => document.getElementById('scan-word-tray')?.scrollIntoView({ block: 'nearest' })}
               className="text-sm font-semibold text-gray-200 hover:underline lg:hidden">
@@ -93,20 +98,8 @@ export default function ScanBook() {
         </div>
       </header>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(17rem,22rem)]">
-        <div className="min-w-0 space-y-3">
-          {cameraOpen ? (
-            <>
-              <BookCamera onSelect={addEntry} />
-              <button type="button" onClick={() => setCameraOpen(false)} className="text-sm text-gray-300 hover:underline">
-                Close camera
-              </button>
-            </>
-          ) : (
-            <button type="button" disabled={saving} onClick={() => setCameraOpen(true)}
-              className="rounded-lg border border-gray-600 px-4 py-2 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-40">
-              Open camera
-            </button>
-          )}
+        <div id="book-camera" className="min-w-0" hidden={!cameraOpen}>
+          {cameraOpen && <BookCamera onSelect={addEntry} />}
         </div>
         <aside id="scan-word-tray" className="space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
           <h3 className="font-semibold text-white">Selected words <span className="text-gray-400">({entries.length})</span></h3>

@@ -59,7 +59,7 @@ Open `http://localhost:4000`. Express serves the compiled frontend alongside the
 
 ## Scan a book
 
-Open **Scan Book**, allow camera access, and hold the page steady. Tap a word or drag across a phrase. Use **Pause** to keep the recognized page still. Edit the selections in the tray, then choose **Save to Reading Inbox**. The scanner recognizes English on the device and sends selected text and its surrounding line when you save.
+Open **Scan Book**, allow camera access, and point the camera at the book. The scanner holds the recognized page on screen so you can tap words or drag across phrases even after moving the phone. Choose **Scan again** to scan a different section. Edit the selections in the tray, then choose **Save to Reading Inbox**. The scanner recognizes English on the device and sends selected text and its surrounding line when you save.
 
 Open **Reading Inbox** on any device connected to the same MyVocab instance. Enter the meaning and an example, or use **Suggest with AI** to get suggestions based on the captured text. Choose **Save to My Words** when the entry is ready for flashcards.
 
