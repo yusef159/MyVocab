@@ -15,23 +15,29 @@ interface ReadingReviewProps {
   entry: ReadingInboxEntry;
   onLater: () => void;
   onDone: (message: string) => void;
+  onEndBatch?: () => void;
 }
 
-function ReadingReview({ entry, onLater, onDone }: ReadingReviewProps) {
+function ReadingReview({ entry, onLater, onDone, onEndBatch }: ReadingReviewProps) {
   const [suggestion, setSuggestion] = useState<WordSuggestion>({
     english: entry.english,
     arabicMeanings: [],
     exampleSentences: [],
   });
   const [draft, setDraft] = useState<WordSelectorDraft>({ meanings: [], sentences: [], explanations: [], english: '' });
-  const [working, setWorking] = useState<'suggest' | 'save' | 'discard'>();
+  const [working, setWorking] = useState<'suggest' | 'save'>();
   const [error, setError] = useState('');
-  const [discarding, setDiscarding] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const hasSuggestions = suggestion.arabicMeanings.length > 0 && suggestion.exampleSentences.length > 0;
   const request = useRef<AbortController>();
   const loadWords = useVocabStore(state => state.loadWords);
   const loadStats = useVocabStore(state => state.loadStats);
 
+  const inBatch = !!onEndBatch;
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (inBatch) window.scrollTo(0, 0);
+  }, [entry.id, inBatch]);
 
   async function suggest() {
     const controller = new AbortController();
@@ -41,15 +47,20 @@ function ReadingReview({ entry, onLater, onDone }: ReadingReviewProps) {
     try {
       const next = await suggestReadingMeaning(entry, controller.signal);
       if (controller.signal.aborted) return;
+      if (!next.arabicMeanings.length || !next.exampleSentences.length) {
+        setError('AI didn’t return both a meaning and an example. Try again or enter them manually.');
+        return;
+      }
       setSuggestion(next);
       setDraft(previous => ({
         ...previous,
-        meanings: previous.arabicEdit?.trim() || !next.arabicMeanings.length ? [] : [0],
-        sentences: previous.sentenceEdit?.trim() || !next.exampleSentences.length ? [] : [0],
+        meanings: previous.arabicEdit?.trim() ? [] : [0],
+        sentences: previous.sentenceEdit?.trim() ? [] : [0],
         explanations: [],
       }));
+      setEditing(false);
     } catch {
-      if (!controller.signal.aborted) setError('Could not get AI suggestions. Retry or enter the meaning and example below.');
+      if (!controller.signal.aborted) setError('Could not get AI suggestions. Try again or enter them manually.');
     } finally {
       if (!controller.signal.aborted) setWorking(undefined);
     }
@@ -75,37 +86,24 @@ function ReadingReview({ entry, onLater, onDone }: ReadingReviewProps) {
     }
   }
 
-  async function discard() {
-    setWorking('discard');
-    setError('');
-    try {
-      await discardReadingEntry(entry.id);
-      onDone(`Removed “${entry.english}” from the inbox.`);
-    } catch {
-      setError('Could not remove this entry. Try again.');
-      setWorking(undefined);
-    }
-  }
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" disabled={!!working || !!suggestion.arabicMeanings.length} onClick={() => void suggest()}
-          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
-          {working === 'suggest' ? 'Getting suggestions…' : 'Suggest with AI'}
+        {!hasSuggestions && (
+          <button type="button" disabled={!!working} onClick={() => void suggest()}
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+            {working === 'suggest' ? 'Getting suggestions…' : 'Suggest with AI'}
+          </button>
+        )}
+        <button type="button" disabled={!!working} aria-expanded={editing} onClick={() => setEditing(value => !value)}
+          className="rounded-lg border border-gray-600 px-4 py-2 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50">
+          {editing ? 'Done editing' : hasSuggestions ? 'Edit details' : 'Enter manually'}
         </button>
-        {discarding ? (
-          <>
-            <button type="button" disabled={!!working} onClick={() => void discard()} className="text-sm font-medium text-red-300 hover:underline">
-              Confirm removal
-            </button>
-            <button type="button" disabled={!!working} onClick={() => setDiscarding(false)} className="text-sm text-gray-300 hover:underline">
-              Cancel
-            </button>
-          </>
-        ) : (
-          <button type="button" disabled={!!working} onClick={() => setDiscarding(true)} className="text-sm text-gray-300 hover:text-red-300">
-            Remove from inbox
+        {onEndBatch && (
+          <button type="button" disabled={!!working} onClick={onEndBatch}
+            className="text-sm font-semibold text-gray-300 hover:underline disabled:opacity-50">
+            Back to inbox
           </button>
         )}
       </div>
@@ -114,6 +112,7 @@ function ReadingReview({ entry, onLater, onDone }: ReadingReviewProps) {
         suggestion={suggestion}
         controlledDraft={draft}
         onDraftChange={setDraft}
+        compact={{ editing }}
         busy={!!working}
         skipLabel="Later"
         saveLabel="Save to My Words"
@@ -128,6 +127,7 @@ export default function ReadingInbox() {
   const location = useLocation();
   const [entries, setEntries] = useState<ReadingInboxEntry[]>([]);
   const [active, setActive] = useState<string>();
+  const [batch, setBatch] = useState<string[]>();
   const [removeId, setRemoveId] = useState<string>();
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState('');
@@ -150,13 +150,34 @@ export default function ReadingInbox() {
     return () => controller.abort();
   }, [refresh]);
 
-  const current = entries.find(item => item.id === active);
+  const current = entries.find(item => item.id === (batch?.[0] ?? active));
+
+  function startBatch() {
+    setActive(undefined);
+    setRemoveId(undefined);
+    setRemoveError('');
+    setNotice('');
+    setBatch(entries.map(entry => entry.id));
+  }
+
+  function advanceBatch() {
+    setBatch(previous => previous && previous.length > 1 ? previous.slice(1) : undefined);
+  }
+
+  function reviewLater() {
+    setNotice('');
+    if (batch) advanceBatch();
+    else setActive(undefined);
+  }
 
   function complete(message: string) {
-    const remaining = entries.filter(item => item.id !== active);
-    const nextIndex = Math.min(entries.findIndex(item => item.id === active), remaining.length - 1);
+    const remaining = entries.filter(item => item.id !== current?.id);
     setEntries(remaining);
-    setActive(remaining[nextIndex]?.id);
+    if (batch) advanceBatch();
+    else {
+      const nextIndex = Math.min(entries.findIndex(item => item.id === active), remaining.length - 1);
+      setActive(remaining[nextIndex]?.id);
+    }
     setNotice(message);
   }
 
@@ -182,9 +203,17 @@ export default function ReadingInbox() {
           <h2 className="text-2xl font-bold text-white">Reading Inbox</h2>
           {!loading && !error && <p className="text-sm text-gray-400">{entries.length} pending</p>}
         </div>
-        <Link to="/scan" className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500">
-          Scan Book
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {!loading && !error && !current && entries.length > 0 && (
+            <button type="button" disabled={removing} onClick={startBatch}
+              className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+              Review all
+            </button>
+          )}
+          <Link to="/scan" className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500">
+            Scan Book
+          </Link>
+        </div>
       </header>
       {notice && <p role="status" className="rounded-lg border border-emerald-800 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-200">{notice}</p>}
       {removeError && <p role="alert" className="text-sm text-red-300">{removeError}</p>}
@@ -229,7 +258,8 @@ export default function ReadingInbox() {
           ))}
         </ul>
       )}
-      {current && <ReadingReview key={current.id} entry={current} onLater={() => setActive(undefined)} onDone={complete} />}
+      {current && <ReadingReview key={current.id} entry={current} onLater={reviewLater} onDone={complete}
+        onEndBatch={batch ? () => { setBatch(undefined); setNotice(''); } : undefined} />}
     </section>
   );
 }

@@ -37,6 +37,7 @@ interface WordSelectorProps {
   skipLabel?: string;
   saveLabel?: string;
   hideSkip?: boolean;
+  compact?: { editing: boolean };
   suggestion: WordSuggestion;
   topic?: string;
   onSave: (
@@ -61,6 +62,7 @@ export default function WordSelector({
   skipLabel = 'Skip',
   saveLabel = 'Save Word',
   hideSkip,
+  compact,
 }: WordSelectorProps) {
   const explainWord = useVocabStore((s) => s.explainWord);
   const clearEnglishExplanation = useVocabStore((s) => s.clearEnglishExplanation);
@@ -71,6 +73,10 @@ export default function WordSelector({
     meanings: [], sentences: [], explanations: [], english: '',
   });
   const draft = controlledDraft ?? localDraft;
+  const showEditors = !compact || compact.editing;
+  const customMeaning = draft.arabicEdit?.trim();
+  const customSentence = draft.sentenceEdit?.trim();
+  const customExplanation = draft.english.trim();
   const selectedMeanings = new Set(draft.meanings);
   const selectedSentenceIndices = new Set(draft.sentences);
   const selectedEnglishMeanings = new Set(draft.explanations);
@@ -99,15 +105,15 @@ export default function WordSelector({
 
   const meanings = [...draft.meanings].sort((a, b) => a - b).map(index => suggestion.arabicMeanings[index]).filter(Boolean);
   const sentences = [...draft.sentences].sort((a, b) => a - b).map(index => suggestion.exampleSentences[index]).filter(Boolean);
-  if (draft.arabicEdit?.trim()) meanings.push(draft.arabicEdit.trim());
-  if (draft.sentenceEdit?.trim()) sentences.unshift(draft.sentenceEdit.trim());
+  if (customMeaning) meanings.push(customMeaning);
+  if (customSentence) sentences.unshift(customSentence);
   const canSave = !busy && meanings.length > 0 && sentences.length > 0;
 
   const handleSave = () => {
     if (!canSave) return;
     const explanation = [
       ...[...draft.explanations].sort((a, b) => a - b).map(index => explanationOptions[index]),
-      draft.english.trim(),
+      customExplanation,
     ].filter(Boolean).join('\n');
     onSave(suggestion.english, meanings, sentences.slice(0, MAX_EXAMPLE_SENTENCES), topic, explanation || undefined);
   };
@@ -120,14 +126,17 @@ export default function WordSelector({
       </div>
 
       {/* Arabic Meanings */}
-      <div className="mb-6">
+      <div className="mb-6" hidden={!!compact && !suggestion.arabicMeanings.length && (showEditors || !customMeaning)}>
         <p className="text-gray-400 text-sm uppercase tracking-wide mb-3">
-          Select Arabic Meaning(s) <span className="text-emerald-400">• Select one or more</span>
+          {compact ? 'Arabic meaning' : <>Select Arabic Meaning(s) <span className="text-emerald-400">• Select one or more</span></>}
         </p>
         <div className="space-y-2">
           {suggestion.arabicMeanings.map((meaning, index) => (
             <button
               key={index}
+              type="button"
+              aria-pressed={selectedMeanings.has(index)}
+              disabled={!!compact && busy}
               onClick={() => toggle('meanings', index)}
               className={`w-full text-right p-4 rounded-lg border transition-all flex items-center justify-between ${
                 selectedMeanings.has(index)
@@ -143,23 +152,26 @@ export default function WordSelector({
             </button>
           ))}
         </div>
-        {selectedMeanings.size > 0 && (
+        {!compact && selectedMeanings.size > 0 && (
           <p className="text-emerald-400 text-sm mt-2">
             {selectedMeanings.size} meaning{selectedMeanings.size > 1 ? 's' : ''} selected
           </p>
         )}
+        {!showEditors && customMeaning && <p className="mt-2 break-words text-gray-200" dir="rtl">{customMeaning}</p>}
       </div>
 
       {/* Example Sentences (select up to 3) */}
-      <div className="mb-6">
+      <div className="mb-6" hidden={!!compact && !suggestion.exampleSentences.length && (showEditors || !customSentence)}>
         <p className="text-gray-400 text-sm uppercase tracking-wide mb-3">
-          Select Example Sentence(s) <span className="text-emerald-400">• Up to {MAX_EXAMPLE_SENTENCES}</span>
+          {compact ? 'Example sentence' : <>Select Example Sentence(s) <span className="text-emerald-400">• Up to {MAX_EXAMPLE_SENTENCES}</span></>}
         </p>
         <div className="space-y-2">
           {suggestion.exampleSentences.map((sentence, index) => (
             <button
               key={index}
               type="button"
+              aria-pressed={selectedSentenceIndices.has(index)}
+              disabled={!!compact && busy}
               onClick={() => toggle('sentences', index)}
               className={`w-full text-left p-4 rounded-lg border transition-all flex items-center justify-between ${
                 selectedSentenceIndices.has(index)
@@ -174,40 +186,44 @@ export default function WordSelector({
             </button>
           ))}
         </div>
-        {selectedSentenceIndices.size > 0 && (
+        {!compact && selectedSentenceIndices.size > 0 && (
           <p className="text-emerald-400 text-sm mt-2">
             {selectedSentenceIndices.size} sentence{selectedSentenceIndices.size > 1 ? 's' : ''} selected
           </p>
         )}
+        {!showEditors && customSentence && <p className="mt-2 break-words text-gray-200">{customSentence}</p>}
       </div>
 
-      {onDraftChange && (
+      {onDraftChange && showEditors && (
         <div className="mb-6 grid gap-3">
           <label className="text-sm text-gray-300">
             Add an Arabic meaning
-            <input dir="rtl" maxLength={1000} value={draft.arabicEdit ?? ''} onChange={event => updateDraft({ arabicEdit: event.target.value })}
+            <input dir="rtl" maxLength={1000} value={draft.arabicEdit ?? ''} disabled={!!compact && busy} onChange={event => updateDraft({ arabicEdit: event.target.value })}
               className="mt-1 w-full rounded-lg border border-gray-600 bg-gray-700 p-2 text-white" />
           </label>
           <label className="text-sm text-gray-300">
             Add an example sentence
-            <input maxLength={2000} value={draft.sentenceEdit ?? ''} onChange={event => updateDraft({ sentenceEdit: event.target.value })}
+            <input maxLength={2000} value={draft.sentenceEdit ?? ''} disabled={!!compact && busy} onChange={event => updateDraft({ sentenceEdit: event.target.value })}
               className="mt-1 w-full rounded-lg border border-gray-600 bg-gray-700 p-2 text-white" />
           </label>
         </div>
       )}
 
       {/* English meanings are optional and none are selected automatically. */}
-      <div className="mb-6">
-        <p className="text-gray-400 text-sm uppercase tracking-wide mb-2">
-          Select English Meaning(s) <span className="text-gray-500 normal-case">(optional)</span>
-        </p>
-        <p className="text-gray-400 text-sm mb-3">Choose one or more, or leave all unselected.</p>
+      <div className="mb-6" hidden={!!compact && !showEditors && !explanationOptions.length && !customExplanation}>
+        {(!compact || explanationOptions.length > 0 || !showEditors) && (
+          <p className="text-gray-400 text-sm uppercase tracking-wide mb-2">
+            {compact ? 'English meaning' : 'Select English Meaning(s)'} <span className="text-gray-500 normal-case">(optional)</span>
+          </p>
+        )}
+        {!compact && <p className="text-gray-400 text-sm mb-3">Choose one or more, or leave all unselected.</p>}
         <div className="space-y-2 mb-3">
           {explanationOptions.map((option, index) => (
             <button
               key={index}
               type="button"
               aria-pressed={selectedEnglishMeanings.has(index)}
+              disabled={!!compact && busy}
               onClick={() => toggle('explanations', index)}
               className={`w-full text-left p-4 rounded-lg border transition-all flex items-center justify-between ${
                 selectedEnglishMeanings.has(index)
@@ -220,24 +236,29 @@ export default function WordSelector({
             </button>
           ))}
         </div>
-        {selectedEnglishMeanings.size > 0 && (
+        {!compact && selectedEnglishMeanings.size > 0 && (
           <p className="text-amber-400 text-sm mb-3">
             {selectedEnglishMeanings.size} English meaning{selectedEnglishMeanings.size > 1 ? 's' : ''} selected
           </p>
         )}
-        <label htmlFor="custom-english-meaning" className="block text-gray-400 text-sm mb-2">
-          Add your own explanation (optional)
-        </label>
-        <textarea
-          id="custom-english-meaning"
-          value={draft.english}
-          maxLength={4000}
-          onChange={(e) => updateDraft({ english: e.target.value })}
-          placeholder="A short explanation of what the word means in English..."
-          className="w-full px-4 py-3 rounded-lg bg-gray-700 border border-gray-600 text-white placeholder-gray-500 focus:outline-none focus:border-emerald-500 mb-3"
-          rows={2}
-        />
-        {explanationOptions.length === 0 && (
+        {showEditors ? (
+          <>
+            <label htmlFor="custom-english-meaning" className="block text-gray-400 text-sm mb-2">
+              {compact ? 'English explanation (optional)' : 'Add your own explanation (optional)'}
+            </label>
+            <textarea
+              id="custom-english-meaning"
+              value={draft.english}
+              maxLength={4000}
+              disabled={!!compact && busy}
+              onChange={(e) => updateDraft({ english: e.target.value })}
+              placeholder={compact ? undefined : 'A short explanation of what the word means in English...'}
+              className="w-full px-4 py-3 rounded-lg bg-gray-700 border border-gray-600 text-white placeholder-gray-500 focus:outline-none focus:border-emerald-500 mb-3"
+              rows={2}
+            />
+          </>
+        ) : customExplanation && <p className="whitespace-pre-wrap break-words text-gray-200">{customExplanation}</p>}
+        {!compact && explanationOptions.length === 0 && (
           <button
             type="button"
             onClick={() => {
