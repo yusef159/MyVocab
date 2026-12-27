@@ -24,11 +24,19 @@ export async function saveReadingBatch(entries: ReadingCapture[]) {
 }
 
 export async function suggestReadingMeaning(entry: ReadingInboxEntry, signal: AbortSignal) {
-  const { data } = await axios.post<{ suggestion: WordSuggestion }>('/api/words/suggest', {
+  const { data } = await axios.post<{ suggestion?: Partial<WordSuggestion> }>('/api/words/suggest', {
     word: entry.english,
     context: entry.context,
   }, { signal });
-  return { ...data.suggestion, english: entry.english };
+  const options = (values: unknown) => Array.isArray(values)
+    ? [...new Set(values.filter((value): value is string => typeof value === 'string').map(value => value.trim()).filter(Boolean))]
+    : [];
+  return {
+    english: entry.english,
+    arabicMeanings: options(data.suggestion?.arabicMeanings),
+    exampleSentences: options(data.suggestion?.exampleSentences),
+    englishMeaningOptions: options(data.suggestion?.englishMeaningOptions),
+  };
 }
 
 export async function finishReadingEntry(
