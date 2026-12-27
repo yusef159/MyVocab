@@ -19,6 +19,7 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
   const still = useRef<HTMLCanvasElement>(null);
   const gesture = useRef<Selection>();
   const capturePage = useRef<(zoom: number) => void>();
+  const rotatePage = useRef<() => void>();
   const touchPoints = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ distance: number; zoom: number }>();
   const [liveRatio, setLiveRatio] = useState(4 / 3);
@@ -46,6 +47,7 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
       controller.abort();
       window.clearTimeout(timer);
       capturePage.current = undefined;
+      rotatePage.current = undefined;
       stream?.getTracks().forEach(track => track.stop());
       preview.srcObject = null;
     };
@@ -94,9 +96,35 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
       });
 
       let capturing = false;
+      async function scan(rotation: 'auto' | 'clockwise') {
+        capturing = true;
+        setPhase('scanning');
+        try {
+          const recognize = await recognition;
+          if (signal.aborted) return;
+          timer = window.setTimeout(failRecognition, 30000);
+          const { frame, words: result } = await recognize(snapshot, rotation);
+          window.clearTimeout(timer);
+          if (signal.aborted) return;
+          if (frame !== snapshot) {
+            snapshot.width = frame.width;
+            snapshot.height = frame.height;
+            const context = snapshot.getContext('2d');
+            if (!context) throw new Error('Could not show the straightened page');
+            context.drawImage(frame, 0, 0);
+          }
+          setCaptureRatio(snapshot.width / snapshot.height);
+          setWords(result);
+          setPhase('review');
+        } catch {
+          if (!signal.aborted) failRecognition();
+        } finally {
+          capturing = false;
+        }
+      }
+
       capturePage.current = async (magnification: number) => {
         if (capturing || signal.aborted || !preview.videoWidth || !preview.videoHeight) return;
-        capturing = true;
         try {
           // Crop to the same centered area shown by the zoomed video.
           const width = preview.videoWidth / magnification;
@@ -108,21 +136,14 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
           if (!context) throw new Error('Could not capture the page');
           context.drawImage(preview, (preview.videoWidth - width) / 2, (preview.videoHeight - height) / 2,
             width, height, 0, 0, snapshot.width, snapshot.height);
-          setCaptureRatio(preview.videoWidth / preview.videoHeight);
-          setPhase('scanning');
-          const recognize = await recognition;
-          if (signal.aborted) return;
-          timer = window.setTimeout(failRecognition, 30000);
-          const result = await recognize(snapshot);
-          window.clearTimeout(timer);
-          if (signal.aborted) return;
-          setWords(result);
-          setPhase('review');
+          setCaptureRatio(snapshot.width / snapshot.height);
+          await scan('auto');
         } catch {
           if (!signal.aborted) failRecognition();
-        } finally {
-          capturing = false;
         }
+      };
+      rotatePage.current = () => {
+        if (!capturing && !signal.aborted) void scan('clockwise');
       };
       updateLiveRatio();
       setPhase('live');
@@ -225,20 +246,26 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
   return (
     <div className="space-y-3">
       {!error && (
-        <div className="flex min-h-9 items-center justify-between gap-3 text-sm text-gray-400">
+        <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 text-sm text-gray-400">
           <p role="status">
             {phase === 'starting' && 'Starting camera…'}
             {phase === 'live' && 'Frame the page, then take a photo.'}
-            {phase === 'scanning' && 'Finding words on the page…'}
+            {phase === 'scanning' && 'Straightening the page and finding words…'}
             {phase === 'review' && (words.length
               ? 'Tap a word or drag across a phrase.'
               : 'No readable words found. Retake closer to the text or in better light.')}
           </p>
           {phase === 'review' && (
-            <button type="button" disabled={!!selectedRange} onClick={retake}
-              className="shrink-0 rounded-lg border border-gray-600 px-3 py-1.5 text-gray-200 hover:bg-gray-700 disabled:opacity-40">
-              Retake
-            </button>
+            <div className="flex gap-2">
+              <button type="button" disabled={!!selectedRange} onClick={() => rotatePage.current?.()}
+                className="rounded-lg border border-gray-600 px-3 py-1.5 text-gray-200 hover:bg-gray-700 disabled:opacity-40">
+                Rotate page
+              </button>
+              <button type="button" disabled={!!selectedRange} onClick={retake}
+                className="rounded-lg border border-gray-600 px-3 py-1.5 text-gray-200 hover:bg-gray-700 disabled:opacity-40">
+                Retake
+              </button>
+            </div>
           )}
         </div>
       )}

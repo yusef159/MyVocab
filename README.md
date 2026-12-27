@@ -59,7 +59,7 @@ Open `http://localhost:4000`. Express serves the compiled frontend alongside the
 
 ## Scan a book
 
-Open **Scan Book** and allow camera access. Frame the page, using pinch zoom or the zoom buttons if needed, and choose **Capture page**. The scanner highlights recognized words in the photo. Tap a word or drag across a phrase, or choose **Retake** for a different section. Edit the selections in the tray, then choose **Save to Reading Inbox**. Recognition runs on your device. The app sends only the selected words and phrases when you save.
+Open **Scan Book** and allow camera access. Frame the page, using pinch zoom or the zoom buttons if needed, and choose **Capture page**. The scanner straightens the photo and highlights the words it recognizes. Tap a word or drag across a phrase. Use **Rotate page** to correct the orientation or **Retake** for a different section. Edit the selections in the tray, then choose **Save to Reading Inbox**. Recognition runs on your device. The app sends only the selected words and phrases when you save.
 
 Open **Reading Inbox** on any device connected to the same MyVocab instance. Open a word to enter its meaning and an example, or use **Suggest with AI**. Use the trash button beside an entry to remove it directly from the list. Choose **Save to My Words** when the entry is ready for flashcards.
 
