@@ -8,17 +8,25 @@ interface Selection {
   last: number;
 }
 
-const RETRY_DELAY = 180;
+type CameraPhase = 'starting' | 'live' | 'scanning' | 'review';
+
+const MAX_CAPTURE_EDGE = 2800;
+const MAX_ZOOM = 4;
+const clampZoom = (zoom: number) => Math.max(1, Math.min(MAX_ZOOM, zoom));
 
 export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapture) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const still = useRef<HTMLCanvasElement>(null);
   const gesture = useRef<Selection>();
-  const scanAgain = useRef<() => void>();
-  const [ratio, setRatio] = useState(4 / 3);
+  const capturePage = useRef<(zoom: number) => void>();
+  const touchPoints = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ distance: number; zoom: number }>();
+  const [liveRatio, setLiveRatio] = useState(4 / 3);
+  const [captureRatio, setCaptureRatio] = useState(4 / 3);
+  const [zoom, setZoom] = useState(1);
   const [words, setWords] = useState<BookWord[]>([]);
   const [selectedRange, setSelectedRange] = useState<[number, number]>();
-  const [isReady, setIsReady] = useState(false);
+  const [phase, setPhase] = useState<CameraPhase>('starting');
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
 
@@ -29,12 +37,15 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
     let timer: number | undefined;
     const preview = video.current!;
     const snapshot = still.current!;
-    const frame = document.createElement('canvas');
+    function updateLiveRatio() {
+      if (preview.videoWidth && preview.videoHeight) setLiveRatio(preview.videoWidth / preview.videoHeight);
+    }
+    preview.addEventListener('resize', updateLiveRatio, { signal });
 
     const stop = () => {
       controller.abort();
       window.clearTimeout(timer);
-      scanAgain.current = undefined;
+      capturePage.current = undefined;
       stream?.getTracks().forEach(track => track.stop());
       preview.srcObject = null;
     };
@@ -47,7 +58,7 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
 
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1920 } },
           audio: false,
         });
         if (signal.aborted) {
@@ -74,55 +85,47 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
         return;
       }
 
-      try {
-        const { openBookOcr } = await import('../lib/bookOcr');
-        if (signal.aborted) return;
-        timer = window.setTimeout(failRecognition, 30000);
-        const recognize = await openBookOcr(signal);
-        window.clearTimeout(timer);
-        if (signal.aborted) return;
-        setIsReady(true);
-
-        async function scanPage() {
-          if (signal.aborted) return;
-          if (!preview.videoWidth || !preview.videoHeight) {
-            timer = window.setTimeout(scanPage, RETRY_DELAY);
-            return;
-          }
-          try {
-            const scale = Math.min(1, 1280 / Math.max(preview.videoWidth, preview.videoHeight));
-            frame.width = Math.round(preview.videoWidth * scale);
-            frame.height = Math.round(preview.videoHeight * scale);
-            setRatio(preview.videoWidth / preview.videoHeight);
-            const context = frame.getContext('2d');
-            if (!context) throw new Error('Could not read a camera frame');
-            context.drawImage(preview, 0, 0, frame.width, frame.height);
-            const found = await recognize(frame);
-            if (signal.aborted) return;
-            if (!found.some(word => /\p{L}/u.test(word.text))) {
-              timer = window.setTimeout(scanPage, RETRY_DELAY);
-              return;
-            }
-            snapshot.width = frame.width;
-            snapshot.height = frame.height;
-            const snapshotContext = snapshot.getContext('2d');
-            if (!snapshotContext) throw new Error('Could not show the scanned page');
-            snapshotContext.drawImage(frame, 0, 0);
-            setWords(found);
-            scanAgain.current = () => {
-              scanAgain.current = undefined;
-              setWords([]);
-              void scanPage();
-            };
-          } catch {
-            if (!signal.aborted) failRecognition();
-          }
-        }
-
-        void scanPage();
-      } catch {
+      if (signal.aborted) return;
+      timer = window.setTimeout(failRecognition, 30000);
+      // Warm the OCR worker while the reader frames the page.
+      const recognition = import('../lib/bookOcr').then(({ openBookOcr }) => openBookOcr(signal));
+      void recognition.then(() => window.clearTimeout(timer), () => {
         if (!signal.aborted) failRecognition();
-      }
+      });
+
+      let capturing = false;
+      capturePage.current = async (magnification: number) => {
+        if (capturing || signal.aborted || !preview.videoWidth || !preview.videoHeight) return;
+        capturing = true;
+        try {
+          // Crop to the same centered area shown by the zoomed video.
+          const width = preview.videoWidth / magnification;
+          const height = preview.videoHeight / magnification;
+          const scale = Math.min(1, MAX_CAPTURE_EDGE / Math.max(width, height));
+          snapshot.width = Math.round(width * scale);
+          snapshot.height = Math.round(height * scale);
+          const context = snapshot.getContext('2d');
+          if (!context) throw new Error('Could not capture the page');
+          context.drawImage(preview, (preview.videoWidth - width) / 2, (preview.videoHeight - height) / 2,
+            width, height, 0, 0, snapshot.width, snapshot.height);
+          setCaptureRatio(preview.videoWidth / preview.videoHeight);
+          setPhase('scanning');
+          const recognize = await recognition;
+          if (signal.aborted) return;
+          timer = window.setTimeout(failRecognition, 30000);
+          const result = await recognize(snapshot);
+          window.clearTimeout(timer);
+          if (signal.aborted) return;
+          setWords(result);
+          setPhase('review');
+        } catch {
+          if (!signal.aborted) failRecognition();
+        } finally {
+          capturing = false;
+        }
+      };
+      updateLiveRatio();
+      setPhase('live');
     }
 
     function failRecognition() {
@@ -138,8 +141,46 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
   function restart() {
     setError('');
     setWords([]);
-    setIsReady(false);
+    setSelectedRange(undefined);
+    gesture.current = undefined;
+    setPhase('starting');
     setAttempt(value => value + 1);
+  }
+
+  function retake() {
+    setWords([]);
+    setPhase('live');
+  }
+
+  function pinchDistance() {
+    const [first, second] = touchPoints.current.values();
+    return first && second ? Math.hypot(first.x - second.x, first.y - second.y) : 0;
+  }
+
+  function startPinch(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== 'touch' || touchPoints.current.size >= 2) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    touchPoints.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const distance = pinchDistance();
+    if (distance) pinch.current = { distance, zoom };
+  }
+
+  function movePinch(event: PointerEvent<HTMLDivElement>) {
+    if (!touchPoints.current.has(event.pointerId)) return;
+    touchPoints.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinch.current) {
+      setZoom(clampZoom(pinch.current.zoom * pinchDistance() / pinch.current.distance));
+    }
+  }
+
+  function endPinch(event: PointerEvent<HTMLDivElement>) {
+    if (touchPoints.current.delete(event.pointerId)) pinch.current = undefined;
+  }
+
+  function takePhoto() {
+    touchPoints.current.clear();
+    pinch.current = undefined;
+    capturePage.current?.(zoom);
   }
 
   function addRange(first: number, last: number) {
@@ -147,8 +188,7 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
     const to = Math.max(first, last);
     const range = words.slice(from, to + 1);
     if (!range.length) return;
-    const context = [...new Set(range.map(word => word.context))].join(' ').slice(0, 1000);
-    onSelect({ english: range.map(word => word.text).join(' '), context: context || undefined });
+    onSelect({ english: range.map(word => word.text).join(' ') });
   }
 
   function startSelection(event: PointerEvent<HTMLButtonElement>, index: number) {
@@ -179,52 +219,80 @@ export default function BookCamera({ onSelect }: { onSelect: (entry: ReadingCapt
     if (commit) addRange(current.first, current.last);
   }
 
+  const captured = phase === 'scanning' || phase === 'review';
+  const ratio = captured ? captureRatio : liveRatio;
+
   return (
     <div className="space-y-3">
       {!error && (
         <div className="flex min-h-9 items-center justify-between gap-3 text-sm text-gray-400">
-          <p role="status">{!isReady ? 'Starting camera and text recognition…' : words.length
-            ? 'Tap a word or drag across a phrase.' : 'Point the camera at the text you want to scan.'}</p>
-          {words.length > 0 && (
-            <button type="button" disabled={!!selectedRange}
-              className="shrink-0 rounded-lg border border-gray-600 px-3 py-1.5 text-gray-200 hover:bg-gray-700 disabled:opacity-40"
-              onClick={() => scanAgain.current?.()}>
-              Scan again
+          <p role="status">
+            {phase === 'starting' && 'Starting camera…'}
+            {phase === 'live' && 'Frame the page, then take a photo.'}
+            {phase === 'scanning' && 'Finding words on the page…'}
+            {phase === 'review' && (words.length
+              ? 'Tap a word or drag across a phrase.'
+              : 'No readable words found. Retake closer to the text or in better light.')}
+          </p>
+          {phase === 'review' && (
+            <button type="button" disabled={!!selectedRange} onClick={retake}
+              className="shrink-0 rounded-lg border border-gray-600 px-3 py-1.5 text-gray-200 hover:bg-gray-700 disabled:opacity-40">
+              Retake
             </button>
           )}
         </div>
       )}
       <div className={error ? 'hidden' : 'relative mx-auto overflow-hidden rounded-xl border border-gray-700 bg-black'}
         style={{ aspectRatio: ratio, maxWidth: `min(100%, calc(64dvh * ${ratio}))` }}>
-        <video ref={video} autoPlay muted playsInline className="absolute inset-0 h-full w-full" />
-        <canvas ref={still} className={`pointer-events-none absolute inset-0 h-full w-full ${words.length ? '' : 'invisible'}`} />
-        <div className="absolute inset-0 touch-none select-none"
-          onPointerMove={extendSelection}
-          onPointerUp={event => endSelection(event, true)}
-          onPointerCancel={event => endSelection(event, false)}
-          onLostPointerCapture={event => endSelection(event, false)}>
-          {words.map((word, index) => {
-            const selected = selectedRange && index >= selectedRange[0] && index <= selectedRange[1];
-            return (
-              <button
-                key={`${word.block}-${index}`}
-                type="button"
-                data-word-index={index}
-                aria-label={`Add ${word.text}`}
-                onPointerDown={event => startSelection(event, index)}
-                onClick={event => { if (event.detail === 0) addRange(index, index); }}
-                className={`absolute rounded-sm border focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white ${selected
-                  ? 'border-emerald-200 bg-emerald-400/70'
-                  : 'border-emerald-300/75 bg-emerald-500/10 hover:bg-emerald-400/40'}`}
-                style={{
-                  left: `${word.left * 100}%`, top: `${word.top * 100}%`,
-                  width: `${(word.right - word.left) * 100}%`, height: `${(word.bottom - word.top) * 100}%`,
-                }}
-              />
-            );
-          })}
-        </div>
+        <video ref={video} autoPlay muted playsInline className="absolute inset-0 h-full w-full"
+          style={{ transform: `scale(${zoom})` }} />
+        <canvas ref={still} className={`pointer-events-none absolute inset-0 h-full w-full ${captured ? '' : 'invisible'}`} />
+        {phase === 'live' && (
+          <div className="absolute inset-0 touch-none select-none" onPointerDown={startPinch}
+            onPointerMove={movePinch} onPointerUp={endPinch} onPointerCancel={endPinch}
+            onLostPointerCapture={endPinch} />
+        )}
+        {phase === 'review' && words.length > 0 && (
+          <div className="absolute inset-0 touch-none select-none"
+            onPointerMove={extendSelection}
+            onPointerUp={event => endSelection(event, true)}
+            onPointerCancel={event => endSelection(event, false)}
+            onLostPointerCapture={event => endSelection(event, false)}>
+            {words.map((word, index) => {
+              const selected = selectedRange && index >= selectedRange[0] && index <= selectedRange[1];
+              return (
+                <button key={index} type="button" data-word-index={index}
+                  aria-label={`Add ${word.text}`}
+                  onPointerDown={event => startSelection(event, index)}
+                  onClick={event => { if (event.detail === 0) addRange(index, index); }}
+                  className={`absolute rounded-sm border focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white ${selected
+                    ? 'border-emerald-200 bg-emerald-400/70'
+                    : 'border-emerald-300/75 bg-emerald-500/10 hover:bg-emerald-400/40'}`}
+                  style={{
+                    left: `${word.left * 100}%`, top: `${word.top * 100}%`,
+                    width: `${(word.right - word.left) * 100}%`, height: `${(word.bottom - word.top) * 100}%`,
+                  }}
+                />
+              );
+            })}
+          </div>
+        )}
       </div>
+      {!error && phase === 'live' && (
+        <div className="flex flex-wrap items-center justify-center gap-4">
+          <div className="flex items-center gap-2" role="group" aria-label="Camera zoom">
+            <button type="button" aria-label="Zoom out" disabled={zoom <= 1}
+              onClick={() => setZoom(value => clampZoom(value / 1.25))}
+              className="h-11 w-11 rounded-lg border border-gray-600 text-lg text-white disabled:opacity-40">−</button>
+            <span className="w-10 text-center text-sm tabular-nums text-gray-200">{zoom.toFixed(1)}×</span>
+            <button type="button" aria-label="Zoom in" disabled={zoom >= MAX_ZOOM}
+              onClick={() => setZoom(value => clampZoom(value * 1.25))}
+              className="h-11 w-11 rounded-lg border border-gray-600 text-lg text-white disabled:opacity-40">+</button>
+          </div>
+          <button type="button" className="min-h-11 rounded-full bg-emerald-600 px-6 py-2 font-semibold text-white hover:bg-emerald-500"
+            onClick={takePhoto}>Capture page</button>
+        </div>
+      )}
       {error && (
         <div className="rounded-xl border border-gray-700 bg-gray-800 p-4">
           <p role="alert" className="text-sm text-gray-300">{error}</p>

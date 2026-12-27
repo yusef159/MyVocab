@@ -59,9 +59,9 @@ Open `http://localhost:4000`. Express serves the compiled frontend alongside the
 
 ## Scan a book
 
-Open **Scan Book**, allow camera access, and point the camera at the book. The scanner holds the recognized page on screen so you can tap words or drag across phrases even after moving the phone. Choose **Scan again** to scan a different section. Edit the selections in the tray, then choose **Save to Reading Inbox**. The scanner recognizes English on the device and sends selected text and its surrounding line when you save.
+Open **Scan Book** and allow camera access. Frame the page, using pinch zoom or the zoom buttons if needed, and choose **Capture page**. The scanner highlights recognized words in the photo. Tap a word or drag across a phrase, or choose **Retake** for a different section. Edit the selections in the tray, then choose **Save to Reading Inbox**. Recognition runs on your device. The app sends only the selected words and phrases when you save.
 
-Open **Reading Inbox** on any device connected to the same MyVocab instance. Enter the meaning and an example, or use **Suggest with AI** to get suggestions based on the captured text. Choose **Save to My Words** when the entry is ready for flashcards.
+Open **Reading Inbox** on any device connected to the same MyVocab instance. Open a word to enter its meaning and an example, or use **Suggest with AI**. Use the trash button beside an entry to remove it directly from the list. Choose **Save to My Words** when the entry is ready for flashcards.
 
 Camera access works at `http://localhost:4000` on the host. For a phone or another computer, serve MyVocab over HTTPS with a certificate trusted by that device. If your Pi serves plain HTTP on the LAN, use an HTTPS reverse proxy in front of port 4000 or paste recognized text into **Scan Book**.
 

@@ -89,11 +89,6 @@ function ReadingReview({ entry, onLater, onDone }: ReadingReviewProps) {
 
   return (
     <div className="space-y-4">
-      {entry.context && (
-        <blockquote className="break-words border-l-2 border-emerald-500 px-3 py-1 text-sm text-gray-300">
-          {entry.context}
-        </blockquote>
-      )}
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" disabled={!!working || !!suggestion.arabicMeanings.length} onClick={() => void suggest()}
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
@@ -133,6 +128,9 @@ export default function ReadingInbox() {
   const location = useLocation();
   const [entries, setEntries] = useState<ReadingInboxEntry[]>([]);
   const [active, setActive] = useState<string>();
+  const [removeId, setRemoveId] = useState<string>();
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -162,6 +160,21 @@ export default function ReadingInbox() {
     setNotice(message);
   }
 
+  async function removeEntry(entry: ReadingInboxEntry) {
+    setRemoving(true);
+    setRemoveError('');
+    try {
+      await discardReadingEntry(entry.id);
+      setEntries(previous => previous.filter(item => item.id !== entry.id));
+      setRemoveId(undefined);
+      setNotice(`Removed “${entry.english}” from the inbox.`);
+    } catch {
+      setRemoveError('Could not remove this entry. Try again.');
+    } finally {
+      setRemoving(false);
+    }
+  }
+
   return (
     <section className="mx-auto max-w-4xl space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -174,6 +187,7 @@ export default function ReadingInbox() {
         </Link>
       </header>
       {notice && <p role="status" className="rounded-lg border border-emerald-800 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-200">{notice}</p>}
+      {removeError && <p role="alert" className="text-sm text-red-300">{removeError}</p>}
       {loading && <p role="status" className="text-gray-300">Loading inbox…</p>}
       {error && (
         <p role="alert" className="text-red-300">
@@ -184,12 +198,33 @@ export default function ReadingInbox() {
       {!loading && !error && !current && entries.length > 0 && (
         <ul className="divide-y divide-gray-700 rounded-xl border border-gray-700 bg-gray-800">
           {entries.map(entry => (
-            <li key={entry.id}>
-              <button type="button" onClick={() => { setActive(entry.id); setNotice(''); }}
-                className="block w-full rounded-lg px-4 py-3 text-left hover:bg-gray-700">
-                <span className="block break-words font-semibold text-white">{entry.english}</span>
-                {entry.context && <span className="mt-1 block truncate text-sm text-gray-400">{entry.context}</span>}
+            <li key={entry.id} className="flex min-w-0 items-center gap-2 pr-2">
+              <button type="button" disabled={removing}
+                onClick={() => { setActive(entry.id); setRemoveId(undefined); setRemoveError(''); setNotice(''); }}
+                className="min-w-0 flex-1 break-words rounded-lg px-4 py-3 text-left font-semibold text-white hover:bg-gray-700">
+                {entry.english}
               </button>
+              {removeId === entry.id ? (
+                <div className="flex shrink-0 gap-2">
+                  <button type="button" disabled={removing} onClick={() => void removeEntry(entry)}
+                    aria-label={`Confirm removal of ${entry.english}`}
+                    className="min-h-11 rounded-lg px-2 text-sm font-semibold text-red-300 hover:bg-gray-700 disabled:opacity-50">
+                    {removing ? 'Removing…' : 'Remove'}
+                  </button>
+                  <button type="button" disabled={removing} onClick={() => { setRemoveId(undefined); setRemoveError(''); }}
+                    className="min-h-11 rounded-lg px-2 text-sm text-gray-300 hover:bg-gray-700 disabled:opacity-50">
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button type="button" disabled={removing} aria-label={`Remove ${entry.english}`}
+                  onClick={() => { setRemoveId(entry.id); setRemoveError(''); setNotice(''); }}
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-gray-400 hover:bg-gray-700 hover:text-red-300 disabled:opacity-50">
+                  <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5" />
+                  </svg>
+                </button>
+              )}
             </li>
           ))}
         </ul>
