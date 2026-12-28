@@ -1088,9 +1088,9 @@ export function incrementWrongCount(id: string, eventId?: string): void {
     correctCount: word.correctCount,
     status: 'problem' as WordStatus,
     streak: 0,
-    // Shorten the interval only when a known word becomes a problem word.
+    // Reduce the interval by 30% only when a known word becomes a problem word.
     interval: word.status === 'known'
-      ? Math.max(INITIAL_KNOWN_INTERVAL, Math.floor(word.interval / 2))
+      ? Math.max(INITIAL_KNOWN_INTERVAL, Math.floor((word.interval * 7) / 10))
       : word.interval,
     lastReviewedAt: nowIso(),
   };

@@ -60,7 +60,7 @@ function applyLocalReviewUpdate(
         status: 'problem' as const,
         streak: 0,
         interval: word.status === 'known'
-          ? Math.max(1, Math.floor(word.interval / 2))
+          ? Math.max(1, Math.floor((word.interval * 7) / 10))
           : word.interval,
         lastReviewedAt: now,
       };

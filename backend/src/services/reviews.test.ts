@@ -6,11 +6,11 @@ import { initDatabase, addWord, recordReview, exportFullBackup, getAllWords, get
 initDatabase();
 const add = () => addWord({ english: randomUUID(), arabicMeanings: ['test'], exampleSentences: ['test'] }).id!;
 
-test('a miss halves the interval only on a known-to-problem transition', () => {
+test('a miss reduces the interval by 30% only on a known-to-problem transition', () => {
  const connection = new Database(process.env.DB_PATH!);
  try {
   for (const [status, interval, expected] of [
-   ['known', 8, 4], ['known', 7, 3], ['known', 1, 1],
+   ['known', 10, 7], ['known', 90, 63], ['known', 8, 5], ['known', 7, 4], ['known', 1, 1],
    ['problem', 8, 8], ['new', 8, 8],
   ] as const) {
    const id = add();
