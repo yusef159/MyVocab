@@ -28,6 +28,8 @@ import {
   getWordStats,
   getWordsByStatus,
   importFullBackup,
+  isQuickRecallSeconds,
+  QUICK_RECALL_SECONDS_KEY,
   recordReview,
   resetGrammarProgressForSkill,
   saveGrammarProgress,
@@ -157,6 +159,7 @@ const appStateKeySchema = z.enum([
   'flashcards:last_completed_session',
   'flashcards:active_session',
   'flashcards:session_size',
+  QUICK_RECALL_SECONDS_KEY,
   'risk:completed_date',
   'streak:daily_goal',
   'problem:streak_goal',
@@ -196,6 +199,8 @@ const backupSchema = z.object({
       result: z.enum(['known', 'problem']),
       delta: z.union([z.literal(1), z.literal(-1)]),
       createdAt: z.string(),
+      intervalAfter: z.number().int().nonnegative().optional(),
+      quickRecall: z.literal(true).optional(),
     })
   ),
   streakData: z.array(
@@ -308,13 +313,18 @@ router.patch('/words/:id/review-counts', (req, res) => {
 });
 
 router.post('/words/:id/review', (req, res) => {
-  const parsed = z.object({ result: z.enum(['known', 'problem']), reviewId: z.string().uuid() }).safeParse(req.body);
+  const parsed = z.object({
+    result: z.enum(['known', 'problem']),
+    reviewId: z.string().uuid(),
+    recallMs: z.number().finite().nonnegative().optional(),
+  }).safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid request', details: parsed.error.errors });
   }
 
   try {
-    res.json({ ok: true, streak: recordReview(req.params.id, parsed.data.result, parsed.data.reviewId) });
+    const { result, reviewId, recallMs } = parsed.data;
+    res.json({ ok: true, ...recordReview(req.params.id, result, reviewId, recallMs) });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to save review';
     res.status(message === 'Word not found' ? 404 : 500).json({ error: message });
@@ -461,6 +471,9 @@ router.put('/app-state/:key', (req, res) => {
   const bodyParsed = z.object({ value: z.unknown() }).safeParse(req.body);
   if (!bodyParsed.success) {
     return res.status(400).json({ error: 'Invalid request', details: bodyParsed.error.errors });
+  }
+  if (keyParsed.data === QUICK_RECALL_SECONDS_KEY && !isQuickRecallSeconds(bodyParsed.data.value)) {
+    return res.status(400).json({ error: 'Quick recall window must be 2, 3, or 5 seconds.' });
   }
   saveAppStateJson(keyParsed.data as AppStateKey, bodyParsed.data.value);
   res.json({ ok: true });

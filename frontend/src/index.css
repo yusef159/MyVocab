@@ -43,6 +43,16 @@ body {
   .flashcard-answer-feedback { animation: none; }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes quickRecallBurst {
+    0% { opacity: 0; transform: translateY(6px) scale(.9); }
+    16% { opacity: 1; transform: translateY(0) scale(1.05); box-shadow: 0 0 18px #fbbf2460; }
+    32%, 80% { opacity: 1; transform: translateY(0) scale(1); }
+    100% { opacity: 0; transform: translateY(-4px) scale(1); }
+  }
+  .quick-recall-feedback { animation: quickRecallBurst 1s ease-out both; }
+}
+
 /* Daily streak feedback and toast during flashcard sessions. */
 @keyframes streakGoalPulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(251, 146, 60, 0.4); }

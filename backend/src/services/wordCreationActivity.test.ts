@@ -26,7 +26,7 @@ test('saving new words leaves review activity unchanged; actual reviews count on
       data = addWord(JSON.parse(config.data!));
     } else if (config.method === 'post' && config.url.endsWith('/review')) {
       const body = JSON.parse(config.data!);
-      data = { streak: recordReview(config.url.split('/')[4], body.result, body.reviewId) };
+      data = recordReview(config.url.split('/')[4], body.result, body.reviewId, body.recallMs);
     } else if (config.method === 'post' && config.url === '/api/data/streak/increment') {
       data = updateStreak();
     } else if (config.url === '/api/data/words') {

@@ -1,5 +1,5 @@
 export type ReviewAnswer = 'known' | 'problem';
-export interface PendingReview { wordId: string; result: ReviewAnswer; id: string }
+export interface PendingReview { wordId: string; result: ReviewAnswer; id: string; recallMs?: number }
 
 // getRandomValues also works on private-network HTTP origins.
 export function newReviewId(): string {
@@ -13,17 +13,19 @@ export function newReviewId(): string {
 export function createReviewSubmission() {
   let busy = false;
   let pending: PendingReview | null = null;
-  return async (wordId: string, result: ReviewAnswer,
-    save: (review: PendingReview) => Promise<boolean>,
-    advance: (result: ReviewAnswer) => void): Promise<boolean> => {
+  return async <Saved>(wordId: string, result: ReviewAnswer,
+    save: (review: PendingReview) => Promise<Saved | false>,
+    advance: (result: ReviewAnswer, saved: Saved) => void,
+    recallMs?: number): Promise<boolean> => {
     if (busy) return false;
     busy = true;
-    pending = pending?.wordId === wordId ? pending : { wordId, result, id: newReviewId() };
+    pending = pending?.wordId === wordId ? pending : { wordId, result, id: newReviewId(), recallMs };
     try {
-      if (!await save(pending)) return false;
+      const saved = await save(pending);
+      if (saved === false) return false;
       const savedResult = pending.result;
       pending = null;
-      advance(savedResult);
+      advance(savedResult, saved);
       return true;
     } finally { busy = false; }
   };

@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
-import { initDatabase, addWord, recordReview, exportFullBackup, getAllWords, getWordReviewHistory, getStreakData } from '../db/index.js';
+import {
+  initDatabase, addWord, recordReview, exportFullBackup, importFullBackup, getAllWords,
+  getWordReviewHistory, getStreakData, QUICK_RECALL_SECONDS_KEY, refreshWordIntervals, saveAppStateJson,
+} from '../db/index.js';
 initDatabase();
 const add = () => addWord({ english: randomUUID(), arabicMeanings: ['test'], exampleSentences: ['test'] }).id!;
 
@@ -39,6 +42,50 @@ test('review commits word, history and daily activity, and retry counts once', (
  assert.equal(getWordReviewHistory(id).length, 1);
  assert.equal(getStreakData().reviewsToday, before + 1);
  assert.throws(() => recordReview(id, 'problem', key), /conflict/);
+});
+
+test('the selected quick recall cutoff adds two days to known words and the result survives retries and restore', () => {
+  const connection = new Database(process.env.DB_PATH!);
+  const setKnown = connection.prepare("UPDATE words SET status = 'known', interval = 8 WHERE id = ?");
+  try {
+    for (const seconds of [2, 3, 5]) {
+      saveAppStateJson(QUICK_RECALL_SECONDS_KEY, seconds);
+      const quickId = add();
+      const regularId = add();
+      setKnown.run(quickId);
+      setKnown.run(regularId);
+      const reviewId = randomUUID();
+      const before = getStreakData().reviewsToday;
+      const quick = recordReview(quickId, 'known', reviewId, seconds * 1000);
+      const retry = recordReview(quickId, 'known', reviewId, 50_000);
+      assert.equal(quick.word.interval, 10);
+      assert.equal(quick.quickRecallInterval, 10);
+      assert.equal(retry.quickRecallInterval, 10);
+      assert.equal(retry.word.correctCount, 1);
+      assert.equal(retry.streak.reviewsToday, before + 1);
+      assert.equal(getWordReviewHistory(quickId).length, 1);
+
+      const regular = recordReview(regularId, 'known', randomUUID(), seconds * 1000 + 1);
+      assert.equal(regular.word.interval, 9);
+      assert.equal(regular.quickRecallInterval, undefined);
+      recordReview(quickId, 'known', randomUUID());
+
+      importFullBackup(exportFullBackup());
+      connection.prepare('UPDATE words SET interval = 1 WHERE id = ?').run(quickId);
+      refreshWordIntervals();
+      assert.equal(getAllWords().find(word => word.id === quickId)?.interval, 11);
+      assert.ok(getWordReviewHistory(quickId).some(event => event.quickRecall && event.intervalAfter === 10));
+    }
+    assert.equal(recordReview(add(), 'known', randomUUID(), 100).word.interval, 1);
+    const problem = add();
+    recordReview(problem, 'problem', randomUUID());
+    const recovering = recordReview(problem, 'known', randomUUID(), 100);
+    assert.equal(recovering.word.interval, 0);
+    assert.equal(recovering.quickRecallInterval, undefined);
+  } finally {
+    saveAppStateJson(QUICK_RECALL_SECONDS_KEY, 3);
+    connection.close();
+  }
 });
 
 test('failed activity write rolls back word and history too', () => {

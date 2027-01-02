@@ -1,4 +1,4 @@
-import { newReviewId } from '../lib/reviewSubmission';
+import { newReviewId, type PendingReview } from '../lib/reviewSubmission';
 import { create } from 'zustand';
 import axios from 'axios';
 import type {
@@ -21,6 +21,7 @@ import {
   getWordsByStatus,
   addWord,
   saveReview,
+  type SavedReview,
   deleteWord,
   bulkAddWords,
   getWordStats,
@@ -41,98 +42,6 @@ import {
 
 // Use relative URL since frontend is served from the same server as the API
 const API_URL = '';
-
-function applyLocalReviewUpdate(
-  state: Pick<VocabState, 'words' | 'stats' | 'streak' | 'problemStreakGoal'>,
-  id: string,
-  result: 'known' | 'problem'
-): Pick<VocabState, 'words' | 'stats' | 'streak'> {
-  let didUpdate = false;
-  const now = new Date();
-  const nextWords = state.words.map((word) => {
-    if (word.id !== id) return word;
-    didUpdate = true;
-
-    if (result === 'problem') {
-      return {
-        ...word,
-        wrongCount: word.wrongCount + 1,
-        status: 'problem' as const,
-        streak: 0,
-        interval: word.status === 'known'
-          ? Math.max(1, Math.floor((word.interval * 7) / 10))
-          : word.interval,
-        lastReviewedAt: now,
-      };
-    }
-
-    const nextCorrect = word.correctCount + 1;
-    let nextStatus: Word['status'];
-    let nextStreak: number;
-    let nextInterval: number;
-
-    if (word.status === 'new') {
-      nextStatus = 'known';
-      nextStreak = 0;
-      nextInterval = 1;
-    } else if (word.status === 'problem') {
-      nextStreak = word.streak + 1;
-      if (nextStreak >= state.problemStreakGoal) {
-        nextStatus = 'known';
-        nextStreak = 0;
-        nextInterval = Math.max(1, word.interval);
-      } else {
-        nextStatus = 'problem';
-        nextInterval = word.interval;
-      }
-    } else {
-      nextStatus = 'known';
-      nextStreak = 0;
-      nextInterval = word.interval + 1;
-    }
-
-    return {
-      ...word,
-      correctCount: nextCorrect,
-      status: nextStatus,
-      streak: nextStreak,
-      interval: nextInterval,
-      lastReviewedAt: now,
-    };
-  });
-
-  if (!didUpdate) {
-    return state;
-  }
-
-  const previousWord = state.words.find((word) => word.id === id);
-  const currentWord = nextWords.find((word) => word.id === id);
-  const nextStats = { ...state.stats };
-
-  if (previousWord && currentWord && previousWord.status !== currentWord.status) {
-    const prevStatusKey = previousWord.status as 'new' | 'known' | 'problem';
-    const nextStatusKey = currentWord.status as 'new' | 'known' | 'problem';
-    nextStats[prevStatusKey] = Math.max(0, nextStats[prevStatusKey] - 1);
-    nextStats[nextStatusKey] += 1;
-  }
-
-  let nextStreak = state.streak;
-  if (state.streak) {
-    const today = now.toISOString().slice(0, 10);
-    const isSameDay = state.streak.reviewsDate === today;
-    nextStreak = {
-      ...state.streak,
-      reviewsDate: today,
-      reviewsToday: (isSameDay ? state.streak.reviewsToday : 0) + 1,
-    };
-  }
-
-  return {
-    words: nextWords,
-    stats: nextStats,
-    streak: nextStreak,
-  };
-}
 
 interface VocabState {
   // Words
@@ -219,6 +128,7 @@ interface VocabState {
     tags?: string[]
   ) => Promise<{ success: boolean; isDuplicate: boolean }>;
   
+  submitWordReview: (review: PendingReview) => Promise<SavedReview | false>;
   markAsKnown: (id: string, reviewId?: string) => Promise<boolean>;
   markAsProblem: (id: string, reviewId?: string) => Promise<boolean>;
   markProblemAsKnown: (id: string, reviewId?: string) => Promise<boolean>;
@@ -544,26 +454,36 @@ export const useVocabStore = create<VocabState>((set, get) => ({
     }
   },
 
-  markAsKnown: async (id, reviewId = newReviewId()) => {
+  submitWordReview: async (review) => {
     try {
-      const streak = await saveReview(id, 'known', reviewId);
-      set((state) => ({ ...applyLocalReviewUpdate(state, id, 'known'), streak, error: null }));
-      return true;
+      const saved = await saveReview(review);
+      const { word, streak } = saved;
+      set((state) => {
+        const previous = state.words.find(entry => entry.id === word.id);
+        if (!previous) return { streak, error: null };
+
+        const stats = { ...state.stats };
+        if (previous.status !== word.status) {
+          stats[previous.status] = Math.max(0, stats[previous.status] - 1);
+          stats[word.status] += 1;
+        }
+        return {
+          words: state.words.map(entry => entry.id === word.id ? word : entry),
+          stats,
+          streak,
+          error: null,
+        };
+      });
+      return saved;
     } catch {
       set({ error: 'Review could not be confirmed. Please retry before continuing.' });
       return false;
     }
   },
-  markAsProblem: async (id, reviewId = newReviewId()) => {
-    try {
-      const streak = await saveReview(id, 'problem', reviewId);
-      set((state) => ({ ...applyLocalReviewUpdate(state, id, 'problem'), streak, error: null }));
-      return true;
-    } catch {
-      set({ error: 'Review could not be confirmed. Please retry before continuing.' });
-      return false;
-    }
-  },
+  markAsKnown: async (id, reviewId = newReviewId()) =>
+    Boolean(await get().submitWordReview({ wordId: id, result: 'known', id: reviewId })),
+  markAsProblem: async (id, reviewId = newReviewId()) =>
+    Boolean(await get().submitWordReview({ wordId: id, result: 'problem', id: reviewId })),
   markProblemAsKnown: async (id, reviewId) => {
     const saved = await get().markAsKnown(id, reviewId);
     if (saved) await get().loadProblemWords();

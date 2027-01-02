@@ -4,14 +4,16 @@ import TagPicker from './TagPicker';
 import { filterWords, calculateLearningPercentage, getAllProblemWords, getRemainingSessionProblems, type FilterType, type ProgressFilter } from '../lib/flashcardFilters';
 import { createReviewSubmission } from '../lib/reviewSubmission';
 import { createFlashcardSwipe } from '../lib/flashcardSwipe';
+import { createQuickRecallWindow, DEFAULT_QUICK_RECALL_SECONDS, type QuickRecallSeconds } from '../lib/quickRecall';
 import { selectRiskReviewWords } from '../lib/riskReview';
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useVocabStore } from '../stores/vocabStore';
 import {
   getFlashcardsActiveSession,
   getFlashcardsLastCompletedSession,
   getFlashcardsSessionSize,
+  getQuickRecallSeconds,
   getRiskWords,
   saveFlashcardsActiveSession,
   saveFlashcardsLastCompletedSession,
@@ -97,8 +99,7 @@ export default function Flashcards() {
     words,
     isLoading,
     loadWords,
-    markAsKnown,
-    markAsProblem,
+    submitWordReview,
     updateWordContent,
     explainWord,
     clearEnglishExplanation,
@@ -145,6 +146,10 @@ export default function Flashcards() {
   const [sessionProblemCount, setSessionProblemCount] = useState(0);
   const [testSessionWords, setTestSessionWords] = useState<Word[] | null>(null);
   const [isRiskReminderSession, setIsRiskReminderSession] = useState(false);
+  const [quickRecallSeconds, setQuickRecallSeconds] = useState<QuickRecallSeconds | null>(null);
+  const [quickRecallWindow] = useState(createQuickRecallWindow);
+  const timedCard = useRef<string | null>(null);
+  const [quickRecallFeedback, setQuickRecallFeedback] = useState<{ index: number; interval: number } | null>(null);
   const [lastCompletedSession, setLastCompletedSession] = useState<{
     words: Word[];
     filterType: FilterType;
@@ -321,6 +326,16 @@ export default function Flashcards() {
 
   useEffect(() => {
     let cancelled = false;
+    void getQuickRecallSeconds().then(seconds => {
+      if (!cancelled) setQuickRecallSeconds(seconds);
+    }).catch(() => {
+      if (!cancelled) setQuickRecallSeconds(DEFAULT_QUICK_RECALL_SECONDS);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
     getFlashcardsSessionSize()
       .then((savedSize) => {
         if (cancelled) return;
@@ -457,6 +472,7 @@ export default function Flashcards() {
 
   const handleFlip = () => {
     if (isSavingReview) return;
+    quickRecallWindow.stop();
     const next = !isFlipped;
     setIsFlipped(next);
     const sentence = currentWord?.exampleSentences?.find(text => text?.trim());
@@ -510,6 +526,12 @@ export default function Flashcards() {
     return () => window.clearTimeout(timer);
   }, [swipeFeedback]);
 
+  useEffect(() => {
+    if (!quickRecallFeedback) return;
+    const timer = window.setTimeout(() => setQuickRecallFeedback(null), 1000);
+    return () => window.clearTimeout(timer);
+  }, [quickRecallFeedback]);
+
   const moveToNext = useCallback(
     (counts?: { knownCount: number; problemCount: number }) => {
       if (currentIndex < shuffledWords.length - 1) {
@@ -559,24 +581,62 @@ export default function Flashcards() {
   const reviewSubmission = useRef(createReviewSubmission());
   const [isSavingReview, setIsSavingReview] = useState(false);
   const [reviewSaveError, setReviewSaveError] = useState<string | null>(null);
+  const currentWordId = currentWord?.id;
+  const currentWordStatus = currentWord?.status;
+
+  useLayoutEffect(() => {
+    if (!sessionStarted || sessionComplete || testSessionWords?.length) {
+      timedCard.current = null;
+      quickRecallWindow.stop();
+      return;
+    }
+    if (isLoading) {
+      quickRecallWindow.stop();
+      return;
+    }
+    if (!currentWordId || isSavingReview || isSwipePending) return;
+
+    const cardKey = `${currentIndex}:${currentWordId}`;
+    if (timedCard.current === cardKey) return;
+    timedCard.current = cardKey;
+    if (currentWordStatus === 'known' && quickRecallSeconds !== null && document.visibilityState === 'visible') {
+      quickRecallWindow.start(quickRecallSeconds);
+    }
+  }, [currentIndex, currentWordId, currentWordStatus, isLoading, isSavingReview, isSwipePending, quickRecallSeconds, quickRecallWindow, sessionComplete, sessionStarted, testSessionWords]);
+
+  useLayoutEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible') quickRecallWindow.stop();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      timedCard.current = null;
+      quickRecallWindow.stop();
+    };
+  }, [quickRecallWindow]);
+
   const submitReview = async (result: 'known' | 'problem') => {
     if (!currentWord || isSavingReview) return;
+    const elapsedMs = quickRecallWindow.finish();
+    const recallMs = result === 'known' && document.visibilityState === 'visible' ? elapsedMs : undefined;
     setIsSavingReview(true);
     setReviewSaveError(null);
+    setQuickRecallFeedback(null);
     try {
-      const saved = await reviewSubmission.current(currentWord.id, result,
-        pending => (pending.result === 'known' ? markAsKnown : markAsProblem)(pending.wordId, pending.id),
-        savedResult => {
+      const saved = await reviewSubmission.current(currentWord.id, result, submitWordReview,
+        (savedResult, review) => {
           const knownCount = sessionKnownCount + (savedResult === 'known' ? 1 : 0);
           const problemCount = sessionProblemCount + (savedResult === 'problem' ? 1 : 0);
           setSessionKnownCount(knownCount);
           setSessionProblemCount(problemCount);
-          const updated = useVocabStore.getState().words.find(word => word.id === currentWord.id);
-          if (updated) {
-            masteryReviews.current = [...masteryReviews.current, { before: currentWord.interval, after: updated.interval }];
+          masteryReviews.current = [...masteryReviews.current, { before: currentWord.interval, after: review.word.interval }];
+          if (review.quickRecallInterval !== undefined) {
+            setSwipeFeedback(null);
+            setQuickRecallFeedback({ index: currentIndex, interval: review.quickRecallInterval });
           }
           moveToNext({ knownCount, problemCount });
-        });
+        }, recallMs);
       if (!saved) {
         setSwipeFeedback(null);
         setReviewSaveError('Review could not be confirmed. Retry your answer to continue.');
@@ -689,7 +749,7 @@ export default function Flashcards() {
           break;
         case 'ArrowRight':
           e.preventDefault();
-          handleKnow();
+          if (!e.repeat) handleKnow();
           break;
         case 'ArrowLeft':
           e.preventDefault();
@@ -745,6 +805,7 @@ export default function Flashcards() {
     setIsRiskReminderSession(false);
     lastAutoWordRef.current = null;
     setShowInstructions(false);
+    setQuickRecallFeedback(null);
   }, []);
 
   // Nav re-click on Flashcards tab → return to the options (first) page
@@ -757,6 +818,7 @@ export default function Flashcards() {
 
   const regenerateCurrentSession = () => {
     if (shuffledWords.length === 0) return;
+    setQuickRecallFeedback(null);
     // Shuffle the current session's words to change the order
     const shuffled = shuffleArray(shuffledWords);
     lastAutoWordRef.current = null;
@@ -943,6 +1005,24 @@ export default function Flashcards() {
     const found = DATE_OPTIONS.find(opt => opt.days === days);
     return found ? found.label : `${days} days`;
   };
+
+  const quickRecallNotice = quickRecallFeedback && (
+    <div className="pointer-events-none absolute inset-x-0 top-4 z-30 flex justify-center">
+      <span
+        key={quickRecallFeedback.index}
+        role="status"
+        className="quick-recall-feedback inline-flex items-center gap-2 rounded-full border border-amber-300/50 bg-gray-900 px-3 py-1.5 text-sm font-semibold text-amber-100 shadow-lg"
+      >
+        <svg aria-hidden="true" className="h-4 w-4 text-amber-300" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M13 2 3.5 13H10l-1 9 11.5-12H14l1-8z" />
+        </svg>
+        Quick recall
+        <span className="border-l border-amber-300/30 pl-2 tabular-nums">
+          {quickRecallFeedback.interval - 2} → {quickRecallFeedback.interval} days
+        </span>
+      </span>
+    </div>
+  );
 
   if (isLoading) {
     return (
@@ -1595,7 +1675,8 @@ export default function Flashcards() {
 
     return (
       <div className="space-y-6">
-        <div className="bg-gray-800 rounded-xl p-5 sm:p-8 border border-gray-700 text-center">
+        <div className="relative bg-gray-800 rounded-xl p-5 sm:p-8 border border-gray-700 text-center">
+          {quickRecallNotice}
           <div aria-hidden="true" className="session-celebration text-6xl mb-4">🎉</div>
           <p className="text-2xl font-bold text-white mb-2">Session Complete!</p>
           <p className="text-gray-400 mb-6">
@@ -1836,6 +1917,7 @@ export default function Flashcards() {
         className="relative h-[22rem] sm:h-80 cursor-pointer perspective-1000"
         style={{ touchAction: 'pan-y pinch-zoom' }}
       >
+        {quickRecallNotice}
         {swipeFeedback && (
           <div
             key={swipeFeedback.id}

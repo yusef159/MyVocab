@@ -1,5 +1,7 @@
 import type { MasteryReview } from "../lib/wordMastery";
 import type { ReadingInboxEntry } from '../lib/readingInbox';
+import { DEFAULT_QUICK_RECALL_SECONDS, QUICK_RECALL_SECONDS, type QuickRecallSeconds } from '../lib/quickRecall';
+import type { PendingReview } from '../lib/reviewSubmission';
 import axios from 'axios';
 import Dexie from 'dexie';
 import type {
@@ -36,6 +38,7 @@ export type AppStateKey =
   | 'flashcards:last_completed_session'
   | 'flashcards:active_session'
   | 'flashcards:session_size'
+  | 'flashcards:quick_recall_seconds'
   | 'risk:completed_date'
   | 'streak:daily_goal'
   | 'problem:streak_goal';
@@ -104,9 +107,15 @@ export async function refreshWordIntervals(): Promise<{ updated: number; distrib
   return res.data;
 }
 
-export async function saveReview(id: string, result: 'known' | 'problem', reviewId: string): Promise<StreakData> {
-  const response = await axios.post<{ streak: StreakData }>('/api/data/words/' + id + '/review', { result, reviewId });
-  return response.data.streak;
+export interface SavedReview {
+  streak: StreakData;
+  word: Word;
+  quickRecallInterval?: number;
+}
+
+export async function saveReview({ wordId, result, id: reviewId, recallMs }: PendingReview): Promise<SavedReview> {
+  const response = await axios.post<SavedReview>('/api/data/words/' + wordId + '/review', { result, reviewId, recallMs });
+  return response.data;
 }
 
 /**
@@ -262,6 +271,15 @@ export async function getFlashcardsSessionSize(): Promise<FlashcardsSessionSize 
 
 export async function saveFlashcardsSessionSize(size: FlashcardsSessionSize): Promise<void> {
   await setAppState('flashcards:session_size', size);
+}
+
+export async function getQuickRecallSeconds(): Promise<QuickRecallSeconds> {
+  const value = await getAppState<number>('flashcards:quick_recall_seconds');
+  return QUICK_RECALL_SECONDS.find(seconds => seconds === value) ?? DEFAULT_QUICK_RECALL_SECONDS;
+}
+
+export async function saveQuickRecallSeconds(seconds: QuickRecallSeconds): Promise<void> {
+  await setAppState('flashcards:quick_recall_seconds', seconds);
 }
 
 export async function getRiskSessionCompletedDate(): Promise<string | null> {

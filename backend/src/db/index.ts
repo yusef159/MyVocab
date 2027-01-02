@@ -37,6 +37,8 @@ export interface WordReviewEvent {
   result: ReviewResult;
   delta: 1 | -1;
   createdAt: string;
+  intervalAfter?: number;
+  quickRecall?: true;
 }
 
 export interface StreakData {
@@ -140,6 +142,7 @@ export type AppStateKey =
   | 'flashcards:last_completed_session'
   | 'flashcards:active_session'
   | 'flashcards:session_size'
+  | 'flashcards:quick_recall_seconds'
   | 'risk:completed_date'
   | 'streak:daily_goal'
   | 'problem:streak_goal'
@@ -168,6 +171,7 @@ export interface BackupPayloadV1 {
 const STREAK_ID = 'main-streak';
 const STREAK_DAILY_GOAL_KEY = 'streak:daily_goal';
 const PROBLEM_STREAK_GOAL_KEY = 'problem:streak_goal';
+export const QUICK_RECALL_SECONDS_KEY = 'flashcards:quick_recall_seconds';
 const MIN_STREAK_DAILY_GOAL = 20;
 const DEFAULT_STREAK_DAILY_GOAL = 20;
 const MIN_PROBLEM_STREAK_GOAL = 0;
@@ -271,6 +275,8 @@ function toReviewEvent(row: Record<string, unknown>): WordReviewEvent {
     result: String(row.result) as ReviewResult,
     delta: Number(row.delta) as 1 | -1,
     createdAt: String(row.created_at),
+    ...(row.interval_after == null ? {} : { intervalAfter: Number(row.interval_after) }),
+    ...(row.quick_recall === 1 ? { quickRecall: true as const } : {}),
   };
 }
 
@@ -362,6 +368,15 @@ function getProblemStreakGoal(): number {
   return Math.min(MAX_PROBLEM_STREAK_GOAL, Math.max(MIN_PROBLEM_STREAK_GOAL, Math.floor(value)));
 }
 
+export function isQuickRecallSeconds(value: unknown): value is 2 | 3 | 5 {
+  return value === 2 || value === 3 || value === 5;
+}
+
+function getQuickRecallSeconds(): number {
+  const value = getAppStateJson<number>(QUICK_RECALL_SECONDS_KEY);
+  return isQuickRecallSeconds(value) ? value : 3;
+}
+
 export function initDatabase(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS words (
@@ -392,6 +407,8 @@ export function initDatabase(): void {
       result TEXT NOT NULL,
       delta INTEGER NOT NULL,
       created_at TEXT NOT NULL,
+      interval_after INTEGER,
+      quick_recall INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY (word_id) REFERENCES words(id) ON DELETE CASCADE
     );
 
@@ -481,6 +498,14 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_schedule_runs_schedule_started ON schedule_runs(schedule_id, started_at DESC);
     CREATE INDEX IF NOT EXISTS idx_backup_schedule_active_next_run ON backup_schedule_config(active, next_run_at);
   `);
+
+  const reviewColumns = db.prepare('PRAGMA table_info(word_review_events)').all() as Array<{ name: string }>;
+  if (!reviewColumns.some(column => column.name === 'interval_after')) {
+    db.exec('ALTER TABLE word_review_events ADD COLUMN interval_after INTEGER');
+  }
+  if (!reviewColumns.some(column => column.name === 'quick_recall')) {
+    db.exec('ALTER TABLE word_review_events ADD COLUMN quick_recall INTEGER NOT NULL DEFAULT 0');
+  }
 
   const backupColumns = db.prepare('PRAGMA table_info(backup_schedule_config)').all() as Array<{ name: string }>;
   const hasDestinationPath = backupColumns.some((column) => column.name === 'destination_path');
@@ -987,10 +1012,17 @@ export function finishReadingInboxEntry(id: string, input: Omit<Parameters<typeo
   }).immediate();
 }
 
-function logWordReviewEvent(wordId: string, result: ReviewResult, createdAt = nowIso(), eventId: string = randomUUID()): void {
+function logWordReviewEvent(
+  wordId: string,
+  result: ReviewResult,
+  createdAt: string,
+  intervalAfter: number,
+  eventId: string = randomUUID(),
+  quickRecall = false,
+): void {
   db.prepare(
-    'INSERT INTO word_review_events (id, word_id, result, delta, created_at) VALUES (?, ?, ?, ?, ?)'
-  ).run(eventId, wordId, result, result === 'known' ? 1 : -1, createdAt);
+    'INSERT INTO word_review_events (id, word_id, result, delta, created_at, interval_after, quick_recall) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(eventId, wordId, result, result === 'known' ? 1 : -1, createdAt, intervalAfter, Number(quickRecall));
 }
 
 function incrementDailyReviewCount(date: string): void {
@@ -1107,15 +1139,17 @@ export function incrementWrongCount(id: string, eventId?: string): void {
     id
   );
 
-  logWordReviewEvent(id, 'problem', updates.lastReviewedAt, eventId);
+  logWordReviewEvent(id, 'problem', updates.lastReviewedAt, updates.interval, eventId);
 }
 
-export function incrementCorrectCount(id: string, eventId?: string): void {
+export function incrementCorrectCount(id: string, eventId?: string, recallMs?: number): boolean {
   const row = db.prepare('SELECT * FROM words WHERE id = ?').get(id) as Record<string, unknown> | undefined;
-  if (!row) return;
+  if (!row) return false;
 
   const word = toWord(row);
   const newCorrect = word.correctCount + 1;
+  const quickRecall = word.status === 'known' && recallMs !== undefined
+    && Number.isFinite(recallMs) && recallMs >= 0 && recallMs <= getQuickRecallSeconds() * 1000;
 
   let newStatus: WordStatus;
   let newStreak: number;
@@ -1141,10 +1175,9 @@ export function incrementCorrectCount(id: string, eventId?: string): void {
       newInterval = word.interval;
     }
   } else {
-    // Already known and answered correctly: extend the interval by one day
     newStatus = 'known';
     newStreak = 0;
-    newInterval = word.interval + 1;
+    newInterval = word.interval + (quickRecall ? 2 : 1);
   }
 
   const reviewedAt = nowIso();
@@ -1152,7 +1185,8 @@ export function incrementCorrectCount(id: string, eventId?: string): void {
     'UPDATE words SET correct_count = ?, wrong_count = ?, status = ?, streak = ?, interval = ?, last_reviewed_at = ? WHERE id = ?'
   ).run(newCorrect, word.wrongCount, newStatus, newStreak, newInterval, reviewedAt, id);
 
-  logWordReviewEvent(id, 'known', reviewedAt, eventId);
+  logWordReviewEvent(id, 'known', reviewedAt, newInterval, eventId, quickRecall);
+  return quickRecall;
 }
 
 export function updateWordReviewCounts(id: string, correctCount: number, wrongCount: number): void {
@@ -1331,34 +1365,32 @@ function computeIntervalFromEvents(events: ReviewResult[], status: WordStatus): 
 }
 
 export function refreshWordIntervals(): { updated: number; distribution: Record<number, number> } {
-  const eventRows = db
-    .prepare('SELECT word_id, result FROM word_review_events ORDER BY created_at ASC, id ASC')
-    .all() as Array<{ word_id: string; result: string }>;
+  return db.transaction(() => {
+    const eventRows = db
+      .prepare('SELECT word_id, result, interval_after FROM word_review_events ORDER BY created_at ASC, rowid ASC')
+      .all() as Array<{ word_id: string; result: ReviewResult; interval_after: number | null }>;
 
-  const eventsByWord = new Map<string, ReviewResult[]>();
-  for (const row of eventRows) {
-    const wordId = String(row.word_id);
-    const list = eventsByWord.get(wordId) ?? [];
-    list.push(row.result === 'problem' ? 'problem' : 'known');
-    eventsByWord.set(wordId, list);
-  }
+    const eventsByWord = new Map<string, ReviewResult[]>();
+    const intervalsByWord = new Map<string, number | null>();
+    for (const row of eventRows) {
+      const list = eventsByWord.get(row.word_id) ?? [];
+      list.push(row.result);
+      eventsByWord.set(row.word_id, list);
+      intervalsByWord.set(row.word_id, row.interval_after);
+    }
 
-  const words = db.prepare('SELECT id, status FROM words').all() as Array<{ id: string; status: string }>;
-  const updateStmt = db.prepare('UPDATE words SET interval = ? WHERE id = ?');
-  const distribution: Record<number, number> = {};
+    const words = db.prepare('SELECT id, status FROM words').all() as Array<{ id: string; status: WordStatus }>;
+    const updateStmt = db.prepare('UPDATE words SET interval = ? WHERE id = ?');
+    const distribution: Record<number, number> = {};
 
-  const tx = db.transaction(() => {
     for (const word of words) {
-      const status = String(word.status) as WordStatus;
-      const events = eventsByWord.get(String(word.id)) ?? [];
-      const interval = computeIntervalFromEvents(events, status);
+      const events = eventsByWord.get(word.id) ?? [];
+      const interval = intervalsByWord.get(word.id) ?? computeIntervalFromEvents(events, word.status);
       updateStmt.run(interval, word.id);
       distribution[interval] = (distribution[interval] ?? 0) + 1;
     }
-  });
-
-  tx();
-  return { updated: words.length, distribution };
+    return { updated: words.length, distribution };
+  }).immediate();
 }
 
 export function getRiskWords(): RiskWord[] {
@@ -1527,7 +1559,7 @@ export function resetGrammarProgressForSkill(skillId: string): void {
 export function exportFullBackup(): BackupPayloadV1 {
   const words = getAllWords();
   const wordReviewEvents = (db
-    .prepare('SELECT * FROM word_review_events ORDER BY created_at ASC, id ASC')
+    .prepare('SELECT * FROM word_review_events ORDER BY created_at ASC, rowid ASC')
     .all() as Record<string, unknown>[]).map(toReviewEvent);
 
   const streakDataRows = db.prepare('SELECT * FROM streak_data').all() as Record<string, unknown>[];
@@ -1571,7 +1603,7 @@ export function importFullBackup(payload: BackupPayloadV1): {
   `);
 
   const insertEvent = db.prepare(
-    'INSERT INTO word_review_events (id, word_id, result, delta, created_at) VALUES (?, ?, ?, ?, ?)'
+    'INSERT INTO word_review_events (id, word_id, result, delta, created_at, interval_after, quick_recall) VALUES (?, ?, ?, ?, ?, ?, ?)'
   );
 
   const insertStreak = db.prepare(
@@ -1624,7 +1656,7 @@ export function importFullBackup(payload: BackupPayloadV1): {
     }
 
     for (const event of payload.wordReviewEvents) {
-      insertEvent.run(event.id, event.wordId, event.result, event.delta, event.createdAt);
+      insertEvent.run(event.id, event.wordId, event.result, event.delta, event.createdAt, event.intervalAfter ?? null, Number(event.quickRecall === true));
     }
 
     for (const streak of payload.streakData) {
@@ -1668,16 +1700,27 @@ export function importFullBackup(payload: BackupPayloadV1): {
 }
 
 /** Commit review and activity together; retrying an event ID never counts twice. */
-export function recordReview(wordId: string, result: ReviewResult, reviewId: string): StreakData {
- return db.transaction(() => {
-  const previous = db.prepare('SELECT word_id, result FROM word_review_events WHERE id = ?').get(reviewId) as { word_id: string; result: string } | undefined;
-  if (previous) {
-   if (previous.word_id !== wordId || previous.result !== result) throw new Error('Review ID conflict');
-   return getStreakData();
-  }
-  if (!db.prepare('SELECT id FROM words WHERE id = ?').get(wordId)) throw new Error('Word not found');
-  if (result === 'known') incrementCorrectCount(wordId, reviewId);
-  else incrementWrongCount(wordId, reviewId);
-  return updateStreak();
- })();
+export function recordReview(wordId: string, result: ReviewResult, reviewId: string, recallMs?: number) {
+  return db.transaction(() => {
+    const findWord = db.prepare('SELECT * FROM words WHERE id = ?');
+    const previous = db.prepare('SELECT * FROM word_review_events WHERE id = ?').get(reviewId) as Record<string, unknown> | undefined;
+    if (previous) {
+      const event = toReviewEvent(previous);
+      if (event.wordId !== wordId || event.result !== result) throw new Error('Review ID conflict');
+      const row = findWord.get(wordId) as Record<string, unknown>;
+      return {
+        streak: getStreakData(),
+        word: toWord(row),
+        quickRecallInterval: event.quickRecall ? event.intervalAfter : undefined,
+      };
+    }
+    if (!findWord.get(wordId)) throw new Error('Word not found');
+
+    let quickRecall = false;
+    if (result === 'known') quickRecall = incrementCorrectCount(wordId, reviewId, recallMs);
+    else incrementWrongCount(wordId, reviewId);
+
+    const word = toWord(findWord.get(wordId) as Record<string, unknown>);
+    return { streak: updateStreak(), word, quickRecallInterval: quickRecall ? word.interval : undefined };
+  }).immediate();
 }

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import TelegramSettings from './TelegramSettings';
 import SettingsSection, { SettingsSwitch } from './SettingsSection';
 import { useVocabStore } from '../stores/vocabStore';
-import { MIN_STREAK_DAILY_GOAL, MIN_PROBLEM_STREAK_GOAL, MAX_PROBLEM_STREAK_GOAL, DEFAULT_PROBLEM_STREAK_GOAL } from '../db';
+import { MIN_STREAK_DAILY_GOAL, MIN_PROBLEM_STREAK_GOAL, MAX_PROBLEM_STREAK_GOAL, DEFAULT_PROBLEM_STREAK_GOAL, getQuickRecallSeconds, saveQuickRecallSeconds } from '../db';
+import { DEFAULT_QUICK_RECALL_SECONDS, QUICK_RECALL_SECONDS, type QuickRecallSeconds } from '../lib/quickRecall';
 
 const WEEKDAY_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 0, label: 'Sunday' },
@@ -64,6 +65,34 @@ export default function Settings() {
   const [isSavingProblemStreakGoal, setIsSavingProblemStreakGoal] = useState(false);
   const [problemStreakGoalMessage, setProblemStreakGoalMessage] = useState<string | null>(null);
   const [problemStreakGoalInput, setProblemStreakGoalInput] = useState(DEFAULT_PROBLEM_STREAK_GOAL);
+  const [quickRecallSeconds, setQuickRecallSeconds] = useState<QuickRecallSeconds | null>(null);
+  const [savingQuickRecall, setSavingQuickRecall] = useState(false);
+  const [quickRecallError, setQuickRecallError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getQuickRecallSeconds().then(seconds => {
+      if (!cancelled) setQuickRecallSeconds(seconds);
+    }).catch(() => {
+      if (cancelled) return;
+      setQuickRecallSeconds(DEFAULT_QUICK_RECALL_SECONDS);
+      setQuickRecallError('Could not load the quick recall setting.');
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  const changeQuickRecall = async (seconds: QuickRecallSeconds) => {
+    setSavingQuickRecall(true);
+    setQuickRecallError(null);
+    try {
+      await saveQuickRecallSeconds(seconds);
+      setQuickRecallSeconds(seconds);
+    } catch {
+      setQuickRecallError('Could not save the quick recall setting. Try again.');
+    } finally {
+      setSavingQuickRecall(false);
+    }
+  };
 
   useEffect(() => {
     void loadBackupSchedule().finally(() => setIsLoadingBackup(false));
@@ -201,6 +230,33 @@ export default function Settings() {
 
   return (
     <div className="space-y-6">
+      <SettingsSection
+        id="quick-recall"
+        title="Flashcard quick recall"
+        summary="Choose how quickly a known word earns a 2-day interval increase."
+      >
+        <fieldset disabled={quickRecallSeconds === null || savingQuickRecall}>
+          <legend className="mb-2 text-sm text-gray-300">Answer window</legend>
+          <div className="grid max-w-sm grid-cols-3 gap-1 rounded-lg border border-gray-700 bg-gray-900 p-1">
+            {QUICK_RECALL_SECONDS.map(seconds => (
+              <label key={seconds} className="min-w-0">
+                <input
+                  type="radio"
+                  name="quick-recall-seconds"
+                  className="peer sr-only"
+                  checked={quickRecallSeconds === seconds}
+                  onChange={() => void changeQuickRecall(seconds)}
+                />
+                <span className="block cursor-pointer rounded-md px-2 py-2 text-center text-sm font-medium text-gray-300 hover:bg-gray-800 peer-checked:bg-emerald-900 peer-checked:text-emerald-100 peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-300 peer-disabled:cursor-wait">
+                  {seconds} seconds
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {quickRecallError && <p role="alert" className="text-sm text-red-300">{quickRecallError}</p>}
+      </SettingsSection>
+
       <TelegramSettings />
 
       <SettingsSection

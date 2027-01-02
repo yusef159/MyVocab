@@ -34,6 +34,8 @@ export interface WordReviewEvent {
   result: 'known' | 'problem';
   delta: 1 | -1;
   createdAt: Date;
+  intervalAfter?: number;
+  quickRecall?: true;
 }
 
 export interface StreakData {
